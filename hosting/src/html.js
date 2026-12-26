@@ -22,14 +22,15 @@ const HEADERS = {
 
 // title、description、head 與 body 由呼叫端負責 escape。
 // site：客戶的網站才給，值是 { type, css }：字體的搭配（AXES.type 裡有的才算）與樣式的網址（src/site-css.js 的 siteCssPath()，
+// icon（選填）是當分頁小圖示用的 Logo 照片的網址，只認我們自己的寫法；
 // 網址跟著樣子與樣式的內容走，換了樣子就是另一個網址）。載入那一組字體與樣式，
 // 以及自己網域下的小圖示（所以多開 img-src 'self'）。
 // form：後台自己的頁面（表單、完成頁）。這些頁面送出表單時要帶真正的 Origin，所以 Referrer-Policy 是 same-origin；
 // 客戶的網站維持 no-referrer。
 export function page({ title, description = "", head = "", body, status = 200, site = "", form = false }) {
-  site = site && typeof site === "object" && Object.hasOwn(AXES.type, site.type) && /^\/_z\/site-[a-z.]+\.[a-z0-9]+\.css$/.test(site.css) ? site : null;
+  site = site && typeof site === "object" && Object.hasOwn(AXES.type, site.type) && /^\/_z\/site-[a-z0-9.-]+\.[a-z0-9]+\.css$/.test(site.css) ? site : null;
   const styles = site
-    ? `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="${fontsUrl(site.type)}">\n<link rel="stylesheet" href="${site.css}">\n<link rel="icon" href="/_z/icon.svg" type="image/svg+xml">`
+    ? `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="${fontsUrl(site.type)}">\n<link rel="stylesheet" href="${site.css}">\n${site.icon && /^\/_z\/(?:preview\/[0-9a-f]{64}\/)?photo\/[0-9a-f]{32}$/.test(site.icon) ? `<link rel="icon" href="${site.icon}">` : `<link rel="icon" href="/_z/icon.svg" type="image/svg+xml">`}`
     : `<link rel="stylesheet" href="/_z/style.css">`;
   const html = `<!doctype html>
 <html lang="zh-Hant">

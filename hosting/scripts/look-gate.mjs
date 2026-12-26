@@ -4,13 +4,16 @@
 //
 //   NODE_PATH=/opt/node-tools/node_modules node scripts/look-gate.mjs [--count 300] [--seed 1] [--shots <資料夾>] [--only <代號的一部分>]
 //
+// --photos <幾個>：改成檢查「照客戶的照片配出來的」樣子：亂數產生各種量測結果（黑白、很滿、直的、解析度低、極端的顏色都有），
+//   走和生成時一樣的路（lookFacts() → compose()），每一個輪流放上一種 Logo，另外檢查 Logo 看不看得清楚。
 // --shots：把每個組合「完整」內容的桌機第一個畫面存成小圖，再排成一張一張的總覽（給人看的那一關）。
 // 結果印在畫面上；有不過的結束碼是 1。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { normalize } from "../src/content.js";
 import { AXES, AXIS_IDS, compose, lookKey, optionsOf, parseKey, valid } from "../src/look.js";
-import { PALETTE_IDS } from "../src/palettes.js";
+import { isPhotoPalette, PALETTE_IDS } from "../src/palettes.js";
+import { LOGO_LOOKS, lookFacts, readMeasure } from "../src/seen.js";
 import { SHOPS } from "./look-fixtures.mjs";
 import { launch, open, serve, sheet, variantsOf } from "./look-lib.mjs";
 
@@ -23,6 +26,26 @@ const SEED = arg("seed", "1");
 const SHOTS = arg("shots", "");
 const ONLY = arg("only", "");
 const KEYS = arg("keys", "");
+const PHOTOS = Number(arg("photos", 0));
+
+// 亂數的量測結果 → 挑樣子要的東西。固定的種子，每次跑都一樣。
+function fromPhotos(round) {
+  let state = (round + 1) * 7919 + Number(SEED) * 104729;
+  const next = (max) => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return (state >>> 8) % max;
+  };
+  const hex = () => {
+    if (round % 11 === 0) return ["000000", "ffffff", "ff0000", "ffff00", "0000ff", "00ff00"][next(6)];
+    if (round % 7 === 0) return next(256).toString(16).padStart(2, "0").repeat(3);
+    return [0, 1, 2].map(() => next(256).toString(16).padStart(2, "0")).join("");
+  };
+  const measure = () => readMeasure({ c: Array.from({ length: 1 + next(6) }, () => [hex(), 40 + next(600)]), l: next(101), k: next(101), s: round % 7 === 0 ? 0 : next(101), v: next(60), w: next(201) - 100, e: Array.from({ length: 9 }, () => next(10)).join(""), b: next(101), f: next(9), t: 0, d: next(101), g: next(101), o: next(2), r: 60 + next(130) });
+  const shots = new Map([["1".repeat(32), { seen: measure(), width: 600 + next(1400), height: 600 + next(1400) }]]);
+  if (round % 2) shots.set("2".repeat(32), { seen: measure(), width: 400, height: 400 });
+  return lookFacts({ photos: { hero: `upload:${"1".repeat(32)}`, story: "", gallery: [], logo: round % 2 ? `upload:${"2".repeat(32)}` : "" } }, shots);
+}
+
 const VIEWPORTS = [
   { name: "1280", width: 1280, height: 900 },
   { name: "390", width: 390, height: 844 },
@@ -35,6 +58,17 @@ function sample() {
     const key = lookKey(shop.content.template, look, palette);
     if (!picked.has(key) && (!ONLY || key.includes(ONLY))) picked.set(key, { key, shop, look, palette });
   };
+  if (PHOTOS) {
+    for (let round = 0; picked.size < PHOTOS && round < PHOTOS * 5; round += 1) {
+      const shop = SHOPS[round % SHOPS.length];
+      const { look, palette } = compose(shop.content.template, shop.prompt, { photo: shop.content.template !== "portfolio", items: shop.content.items.list.length, pictures: fromPhotos(round) });
+      if (!isPhotoPalette(palette)) throw new Error("照片的配色沒有用上");
+      add(shop, look, palette);
+      const entry = picked.get(lookKey(shop.content.template, look, palette));
+      if (entry) entry.logo ??= LOGO_LOOKS[round % LOGO_LOOKS.length];
+    }
+    return [...picked.values()];
+  }
   if (KEYS) {
     for (const key of KEYS.split(",")) {
       const parsed = parseKey(key);
@@ -185,6 +219,16 @@ function inspect() {
     const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
     if (ratio < (large ? 3 : 4.5) - 0.02) say("contrast", element, `${ratio.toFixed(2)}（${large ? "大字要 3" : "內文要 4.5"}）「${node.textContent.trim().slice(0, 8)}」`);
   }
+  // Logo：看得到、不會太小；後面的底要撐得起它（深的字放淺底、淺的字放深底、不知道深淺的墊中間調）。
+  for (const box of site.querySelectorAll(".logo")) {
+    const rect = box.getBoundingClientRect();
+    if (rect.height < 24 || rect.width < 24) say("tiny-logo", box, `${Math.round(rect.width)}×${Math.round(rect.height)}`);
+    const tone = box.dataset.gate ?? document.documentElement.dataset.logo;
+    const behind = backdrop(box);
+    if (!behind) continue;
+    const light = lum(behind);
+    if ((tone === "dark" && light < 0.4) || (tone === "light" && light > 0.18) || (tone === "any" && (light < 0.12 || light > 0.6))) say("logo-contrast", box, `${tone} 的 Logo 後面的底亮度 ${light.toFixed(2)}`);
+  }
   // 6. 字體真的載入：標題與內文用的第一個字族都要有載好的字。
   const loaded = new Set([...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family.replace(/["']/g, "")));
   for (const selector of ["h1", ".site"]) {
@@ -211,7 +255,7 @@ async function worker() {
   const contexts = await Promise.all(VIEWPORTS.map((viewport) => browser.newContext({ viewport: { width: viewport.width, height: viewport.height } })));
   const tabs = await Promise.all(contexts.map((context) => context.newPage()));
   for (let entry = queue.shift(); entry; entry = queue.shift()) {
-    const variants = variantsOf(normalize(entry.shop.content), entry.look, entry.palette);
+    const variants = variantsOf(normalize(entry.shop.content), entry.look, entry.palette, entry.logo);
     for (const [name, content] of Object.entries(variants)) {
       if (!content || !valid(content.template, content.look, content.palette) || lookKey(content.template, content.look, content.palette) !== entry.key) {
         failures.push({ key: entry.key, where: name, problems: ["normalize 改了樣子"] });
@@ -221,7 +265,9 @@ async function worker() {
       for (const [index, viewport] of VIEWPORTS.entries()) {
         try {
           await open(tabs[index], url);
+          await tabs[index].evaluate((tone) => (document.documentElement.dataset.logo = tone), (entry.logo ?? "").split("-")[0]);
           const problems = await tabs[index].evaluate(inspect);
+          if (entry.logo && !(await tabs[index].locator(".logo").count())) problems.push("no-logo｜header｜");
           if (problems.length) failures.push({ key: entry.key, where: `${name}@${viewport.name}`, problems });
           if (SHOTS && name === "full") {
             const file = join(SHOTS, `${entry.key}@${viewport.name}.jpg`);

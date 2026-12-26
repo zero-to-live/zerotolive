@@ -1,5 +1,8 @@
 import { escape } from "../html.js";
 import { icon } from "../icons.js";
+import { luminance, paletteOf } from "../palettes.js";
+import { toLch } from "../oklab.js";
+import { FOCUS } from "../seen.js";
 import { STOCK } from "../stock.js";
 
 // 每個區塊的排法（src/site/<軸>.js）共用的零件：文字一律在這裡經過 escape()，照片與連結的網址只在這裡組。
@@ -40,11 +43,14 @@ export function source(ref, alt, base) {
 }
 
 // 回傳 <figure>；沒有照片時回傳空字串。eager：第一個畫面的照片，不延後載入。
-export function photo(ref, alt, { base, width, height, eager = false, className = "" }) {
+// focus：照片代號 → 主角在哪裡（normalize() 檢查過的 photos.focus），裁切時對準那裡（.at-<位置>，沒有就是預設的中間偏上）。
+export function photo(ref, alt, { base, width, height, eager = false, className = "", focus = {} }) {
   const image = source(ref, alt, base);
   if (!image) return "";
   const w = Number.isInteger(image.width) && Number.isInteger(image.height) ? image.width : width;
   const h = Number.isInteger(image.width) && Number.isInteger(image.height) ? image.height : height;
+  const at = image.stock ? "" : focus[ref.slice(7)];
+  if (FOCUS.includes(at)) className = className ? `${className} at-${at}` : `at-${at}`;
   return `<figure class="photo${className ? ` ${className}` : ""}${image.stock ? " stock" : ""}"><img src="${escape(image.src)}" alt="${escape(image.alt)}" width="${w}" height="${h}"${
     eager ? ' fetchpriority="high"' : ' loading="lazy"'
   } decoding="async">${image.stock ? `<span class="stock-tag">示意圖</span>` : ""}</figure>`;
@@ -161,12 +167,12 @@ export const jumps = (ctx, className = "button") =>
 export const credit = (ctx) => `<p class="credit">用 <a href="${escape(ctx.home)}">ZeroToLive</a> 免費建立</p>`;
 
 // 三個放照片的位置。size 是那個位置的比例（外框的長寬比由 CSS 決定）。沒有照片時回傳空字串（相簿是空陣列）。
-export const heroShot = (ctx, size, className = "") => photo(ctx.content.photos.hero, `${ctx.content.name}的照片`, { ...size, base: ctx.base, eager: true, className });
-export const storyShot = (ctx, size, className = "") => photo(ctx.content.photos.story, `${ctx.content.name}的故事照片`, { ...size, base: ctx.base, className });
+export const heroShot = (ctx, size, className = "") => photo(ctx.content.photos.hero, `${ctx.content.name}的照片`, { ...size, base: ctx.base, focus: ctx.content.photos.focus, eager: true, className });
+export const storyShot = (ctx, size, className = "") => photo(ctx.content.photos.story, `${ctx.content.name}的故事照片`, { ...size, base: ctx.base, focus: ctx.content.photos.focus, className });
 export const galleryShots = (ctx, size = { width: 900, height: 900 }) =>
-  ctx.content.photos.gallery.map((ref, index) => photo(ref, `${ctx.content.name}${ctx.galleryAlt} ${index + 1}`, { ...size, base: ctx.base })).filter(Boolean);
+  ctx.content.photos.gallery.map((ref, index) => photo(ref, `${ctx.content.name}${ctx.galleryAlt} ${index + 1}`, { ...size, base: ctx.base, focus: ctx.content.photos.focus })).filter(Boolean);
 // 品項的照片只會是客戶上傳的（normalize() 不讓示意照片放在品項上）。
-export const itemShot = (ctx, item, size, className = "") => photo(item.photo, item.name, { ...size, base: ctx.base, className });
+export const itemShot = (ctx, item, size, className = "") => photo(item.photo, item.name, { ...size, base: ctx.base, focus: ctx.content.photos.focus, className });
 
 // 區塊的標題（小標、標題、說明）。
 export const heading = (block, id) => `<div class="heading">
@@ -174,3 +180,20 @@ ${eyebrow(block.eyebrow, block.title)}
 <h2 id="${id}">${escape(block.title)}</h2>
 ${block.lead ? `<p class="lead">${escape(block.lead)}</p>` : ""}
 </div>`;
+
+// 店家的 Logo（頁首與頁尾）。surface：它放在哪一種底上。沒有 Logo 回傳空字串。
+// 深的字配透明底，放在深色或有顏色的底上就墊一塊白；淺的字反過來墊一塊深的；不知道深淺的墊中間調（photos.logoLook，見 src/seen.js）。
+// 橫的長條通常已經有店名，旁邊就不再寫一次（圖的 alt 是店名）；方的旁邊還有店名，所以 alt 是空的。
+export function logo(ctx, surface) {
+  const { photos, palette, name } = ctx.content;
+  const image = source(photos.logo, name, ctx.base);
+  if (!image || image.stock) return "";
+  const [tone, shape] = photos.logoLook.split("-");
+  const color = paletteOf(palette).surfaces[surface].bg;
+  const light = luminance(color) > 0.5;
+  // 有顏色的底（強調色、鮮豔的整頁）可能剛好和 Logo 同色，一律墊底。
+  const plain = toLch(color).c < 0.05;
+  const plate = tone === "any" ? " on-mid" : tone === "dark" && !(light && plain) ? " on-white" : tone === "light" && !(!light && plain) ? " on-black" : "";
+  return `<img class="logo ${shape}${tone === "solid" ? " solid" : ""}${plate}" src="${escape(image.src)}" alt="${shape === "wide" ? escape(name) : ""}" width="${shape === "wide" ? 176 : 48}" height="48" decoding="async">`;
+}
+export const wideLogo = (ctx) => Boolean(ctx.content.photos.logo) && ctx.content.photos.logoLook.endsWith("-wide");

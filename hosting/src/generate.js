@@ -2,6 +2,8 @@ import { generateWithAI } from "./ai.js";
 import { normalize, TEMPLATES } from "./content.js";
 import { STOCK } from "./stock.js";
 import { compose, defaultLook, valid } from "./look.js";
+import { lookFacts, placePictures } from "./seen.js";
+import { hintsFrom } from "./vision.js";
 
 // 把客戶的一兩句話變成整個網站的內容。
 //
@@ -186,14 +188,19 @@ function defaultPhotos(template) {
 // - source："ai" 是 AI 依客戶的話寫的；"sample" 是模擬用的範例；"fallback" 是只用客戶自己寫的字。
 // - simulated：不是 AI 寫的都是 true。
 // - reason（只有 AI 失敗才有）："quota" 當天免費額度用完、"busy" 暫時沒有容量、"invalid" 模型兩次都沒給出能用的內容、"error" 其他錯誤。
+// shots：客戶一起放的照片（src/create.js 收下來的，每一張有 id、role、尺寸、量到的樣子 seen，有接 AI 時還有 vision）。
+//   放哪裡、長什麼樣子由 src/seen.js 決定；這裡只決定「有自己的照片就不放示意照片」。
 // contact、address、hours 是客戶自己填的（都可以沒有），原樣放進 info，不經過 AI，也絕不由 AI 產生。
-export async function generate(env, { prompt, contact = "", address = "", hours = "" }) {
+export async function generate(env, { prompt, contact = "", address = "", hours = "", shots = [] }) {
   let content;
   let source;
   let extra = {};
   if (env?.AI) {
-    const result = await generateWithAI(env, prompt);
+    const hints = hintsFrom(shots);
+    const result = await generateWithAI(env, prompt, hints);
     content = result.content ?? fallback(prompt);
+    // 文字的 AI 沒有寫成功、客戶也沒寫字：至少版型照看圖的 AI 猜的行業。
+    if (!result.content && hints.template) content.template = hints.template;
     source = result.content ? "ai" : "fallback";
     extra = { ...(result.content ? {} : { reason: result.reason }), ai: result.meta };
   } else {
@@ -227,14 +234,18 @@ export async function generate(env, { prompt, contact = "", address = "", hours 
   // 先過一次 normalize()：它會丟掉空的、格式不對的列，切的時候才不會被那些列佔掉位置。
   const kept = normalize({ name: "x", hero: { headline: ["x"] }, info })?.info ?? [];
   info = [...kept.slice(0, Math.max(0, INFO_MAX - own.length)), ...own];
-  const photos = defaultPhotos(template);
-  // 樣子與配色由客戶自己寫的那段話決定（compose()：話裡的提示字加上那段話算出來的固定數字），不是範例或 AI 選的；
+  // 客戶放了自己的照片（不含 Logo）就全部用他的，不再放示意照片：別人的照片混在裡面，訪客分不出來，顏色也不搭。
+  const placed = placePictures(shots, template);
+  const mine = placed.hero || placed.story || placed.gallery.length;
+  const photos = mine ? placed : { ...placed, ...defaultPhotos(template) };
+  // 樣子與配色由客戶的照片（量到的顏色、明暗……）和他自己寫的那段話決定，不是範例或 AI 選的；
   // 也看這份內容有什麼（封面有沒有照片、品項有幾個），需要它的排法在不夠的時候不會被選到。
-  // AI 選的配色和這個樣子搭得起來才留著。
+  // 沒有照片時只看那段話；AI 選的配色和這個樣子搭得起來才留著。
   const count = Array.isArray(content.items?.list) ? content.items.list.length : 0;
-  const picked = compose(template, prompt, { photo: Boolean(photos.hero), items: count });
+  const pictures = lookFacts({ photos }, new Map(shots.map((shot) => [shot.id, shot])));
+  const picked = compose(template, prompt, { photo: Boolean(photos.hero), items: count, ...(pictures ? { pictures } : {}) });
   // （AI 沒選或選了不在清單上的，normalize() 會給它這個版型的預設配色：那不算它選的。）
-  const chose = source === "ai" && content.palette !== defaultLook(template).palette && valid(template, picked.look, content.palette);
+  const chose = source === "ai" && !pictures?.code && content.palette !== defaultLook(template).palette && valid(template, picked.look, content.palette);
   const palette = chose ? content.palette : picked.palette;
   return { content: normalize({ ...content, look: picked.look, palette, info, missing, photos }), simulated: source !== "ai", source, ...extra };
 }

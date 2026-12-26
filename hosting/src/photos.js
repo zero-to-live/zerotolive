@@ -1,7 +1,8 @@
 import { normalize } from "./content.js";
 import { readBytes, readForm } from "./http.js";
-import { inspect, PIXELS_MAX, SIDE_MAX, SIDE_MIN } from "./images.js";
-import { GALLERY_MAX, PHOTO_BODY_MAX, PHOTO_MAX, PHOTO_SHRINK_OVER, PHOTO_SHRINK_SIDE, PHOTOS_PER_SITE, PHOTOS_SITE_BYTES, PHOTOS_TOTAL_MAX } from "./limits.js";
+import { inspect, LOGO_SIDE_MIN, PIXELS_MAX, SIDE_MAX, SIDE_MIN } from "./images.js";
+import { GALLERY_MAX, PHOTO_BODY_MAX, PHOTO_MAX, PHOTOS_PER_SITE, PHOTOS_SITE_BYTES, PHOTOS_TOTAL_MAX } from "./limits.js";
+import { FOCUS, logoLook, readOne } from "./seen.js";
 import { liveRow } from "./sites.js";
 import { NO_DRAFT, prune, publish, sweep } from "./versions.js";
 
@@ -38,12 +39,13 @@ export const PHOTO_ERRORS = {
   draft: [409, "你有一份還沒發布的修改。請先發布或放棄那份修改，再來換照片。"],
 };
 
-// 內容裡用到的照片（封面、關於、相簿、每個品項），依畫面上的順序。
-// 回傳 [{ slot, ref }]：slot 是「拿掉」用的位置（hero、story、gallery-<第幾張>、item-<第幾個品項>，都從 0 開始）。
+// 內容裡用到的照片（封面、關於、Logo、相簿、每個品項）。
+// 回傳 [{ slot, ref }]：slot 是「拿掉」用的位置（hero、story、logo、gallery-<第幾張>、item-<第幾個品項>，都從 0 開始）。
 export function photoSlots(content) {
   const slots = [
     { slot: "hero", ref: content.photos.hero },
     { slot: "story", ref: content.photos.story },
+    { slot: "logo", ref: content.photos.logo },
     ...content.photos.gallery.map((ref, index) => ({ slot: `gallery-${index}`, ref })),
     ...content.items.list.map((item, index) => ({ slot: `item-${index}`, ref: item.photo })),
   ];
@@ -60,23 +62,26 @@ export function uploadIds(content) {
 }
 
 // 把照片放進內容裡的某個位置，回傳整理過的新內容；位置不存在回傳 "slot"，相簿滿了回傳 "gallery"。
-// slot：hero（封面）、story（關於區塊）、gallery（相簿，接在最後面）、item-<第幾個品項，從 0 開始>。
-export function placePhoto(content, slot, id) {
+// shot（選填）：{ width, height, alpha, seen }，用來決定對焦的位置與 Logo 怎麼放。
+// slot：hero（封面）、story（關於區塊）、logo、gallery（相簿，接在最後面）、item-<第幾個品項，從 0 開始>。
+export function placePhoto(content, slot, id, shot = { width: 1, height: 1 }) {
   if (typeof slot !== "string" || !PHOTO_ID.test(id)) return "slot";
   const ref = `upload:${id}`;
   const next = structuredClone(content);
   const item = /^item-(\d{1,2})$/.exec(slot);
   if (slot === "hero" || slot === "story") next.photos[slot] = ref;
+  else if (slot === "logo") Object.assign(next.photos, { logo: ref, logoLook: logoLook(shot) });
   else if (slot === "gallery") {
     if (next.photos.gallery.length >= GALLERY_MAX) return "gallery";
     next.photos.gallery.push(ref);
   } else if (item && Number(item[1]) < next.items.list.length) next.items.list[Number(item[1])].photo = ref;
   else return "slot";
+  if (shot.seen && shot.seen.f !== 4 && slot !== "logo") next.photos.focus = { ...next.photos.focus, [id]: FOCUS[shot.seen.f] };
   return normalize(next) ?? "slot";
 }
 
 // 把某個位置的照片拿掉，回傳整理過的新內容；那個位置沒有照片（或不存在）回傳 "remove"。
-// slot：hero、story、gallery-<第幾張>、item-<第幾個品項>。示意照片也可以拿掉，拿掉之後不會再自己放回來
+// slot：hero、story、logo、gallery-<第幾張>、item-<第幾個品項>。示意照片也可以拿掉，拿掉之後不會再自己放回來
 // （示意照片只在生成的那一刻放一次）。was：表單送出時那個位置的照片代號；有給就要對得上，
 // 免得在舊的分頁按下去、拿掉的卻是後來才放的另一張。
 export function removePhoto(content, slot, was = "") {
@@ -85,7 +90,7 @@ export function removePhoto(content, slot, was = "") {
   const match = /^(gallery|item)-(\d{1,2})$/.exec(slot);
   const index = match ? Number(match[2]) : -1;
   let ref = "";
-  if (slot === "hero" || slot === "story") {
+  if (slot === "hero" || slot === "story" || slot === "logo") {
     ref = next.photos[slot];
     next.photos[slot] = "";
   } else if (match?.[1] === "gallery" && index < next.photos.gallery.length) {
@@ -98,7 +103,7 @@ export function removePhoto(content, slot, was = "") {
   return normalize(next) ?? "remove";
 }
 
-function newPhotoId() {
+export function newPhotoId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -107,6 +112,13 @@ function newPhotoId() {
 export async function photoUsage(env, slug) {
   const row = await env.DB.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM photos WHERE slug = ?").bind(slug).first();
   return { count: row.count, bytes: row.bytes };
+}
+
+// 這個網站留著的照片各是什麼樣子：Map(代號 → { seen（量到的，沒有就是 null）, width, height })。
+// 只讀尺寸與量到的數字，不讀照片本身。讀出來一樣再檢查一次。給挑樣子與完成頁的說明用。
+export async function readShots(env, slug) {
+  const { results } = await env.DB.prepare("SELECT id, width, height, seen FROM photos WHERE slug = ?").bind(slug).all();
+  return new Map(results.map((row) => [row.id, { width: row.width, height: row.height, seen: readOne(row.seen) }]));
 }
 
 const hasDraft = async (env, slug) => Boolean(await env.DB.prepare("SELECT 1 AS found FROM drafts WHERE slug = ?").bind(slug).first());
@@ -130,7 +142,7 @@ export async function savePhoto(env, slug, slot, image) {
     if (!live) return { error: "slot" };
     if (await hasDraft(env, slug)) return { error: "draft" };
     const id = newPhotoId();
-    const content = placePhoto(live.content, slot, id);
+    const content = placePhoto(live.content, slot, id, image);
     if (typeof content === "string") return { error: content };
     // 發布之後還會留著的舊照片：新的一版與原本公開的那一版用到的（不含這一張）。
     const others = JSON.stringify([...new Set([...uploadIds(content), ...uploadIds(live.content)])].filter((other) => other !== id));
@@ -150,13 +162,13 @@ export async function savePhoto(env, slug, slot, image) {
     const stored = `${NO_DRAFT} AND EXISTS (SELECT 1 FROM photos WHERE id = ?5 AND slug = ?1)`;
     const [{ meta }] = await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO photos (id, slug, content_type, size, width, height, created_at, bytes)
-         SELECT ?3, ?1, ?4, ?5, ?6, ?7, ?8, ?9
+        `INSERT INTO photos (id, slug, content_type, size, width, height, created_at, bytes, seen)
+         SELECT ?3, ?1, ?4, ?5, ?6, ?7, ?8, ?9, ?14
          WHERE (SELECT live_version FROM sites WHERE slug = ?1) = ?10${NO_DRAFT}
            AND (SELECT COUNT(*) FROM photos WHERE ${KEPT}) < ?11
            AND (SELECT COALESCE(SUM(size), 0) FROM photos WHERE ${KEPT}) + ?5 <= ?12
            AND (SELECT COALESCE(SUM(size), 0) FROM photos) + ?5 <= ?13`,
-      ).bind(slug, others, id, image.type, size, image.width, image.height, now, image.bytes, live.version, PHOTOS_PER_SITE, PHOTOS_SITE_BYTES, PHOTOS_TOTAL_MAX),
+      ).bind(slug, others, id, image.type, size, image.width, image.height, now, image.bytes, live.version, PHOTOS_PER_SITE, PHOTOS_SITE_BYTES, PHOTOS_TOTAL_MAX, image.seen ? JSON.stringify(image.seen) : null),
       ...publish(env, slug, json, now, live.version, stored, [id]),
       prune(env, slug),
       sweep(env, slug),
@@ -203,17 +215,18 @@ export async function receivePhoto(request, env, slug) {
   }
   const slot = form.get("slot");
   const file = form.get("photo");
-  if (typeof slot !== "string" || !/^(hero|story|gallery|item-\d{1,2})$/.test(slot)) return { error: "slot" };
+  if (typeof slot !== "string" || !/^(hero|story|logo|gallery|item-\d{1,2})$/.test(slot)) return { error: "slot" };
   // 沒選檔案就送出時，瀏覽器送的是一個空的欄位。
   if (file === "") return { error: "empty" };
   if (!file || typeof file === "string") return { error: "form" };
   if (!file.size) return { error: "empty" };
 
   // 檔名與瀏覽器說的類型都不看，只看檔案本身。
-  const image = inspect(new Uint8Array(await file.arrayBuffer()));
+  const image = inspect(new Uint8Array(await file.arrayBuffer()), slot === "logo" ? LOGO_SIDE_MIN : undefined);
   if (!image.ok) return { error: image.reason };
   if (image.bytes.length > PHOTO_MAX) return { error: "big" };
-  return savePhoto(env, slug, slot, image);
+  // 瀏覽器量到的（選填）：格式不對就當作沒有，不是錯誤。
+  return savePhoto(env, slug, slot, { ...image, seen: readOne(form.get("seen")) });
 }
 
 // 收下「拿掉照片」的表單（一般表單，沒有檔案）。呼叫前一樣已經確認過來源與建立者。回傳 {} 或 { error }。
@@ -222,7 +235,7 @@ export async function receiveRemoval(request, env, slug) {
   if (!form) return { error: "form" };
   const slot = form.get("slot") ?? "";
   const was = form.get("was") ?? "";
-  if (!/^(hero|story|gallery-\d|item-\d{1,2})$/.test(slot)) return { error: "remove" };
+  if (!/^(hero|story|logo|gallery-\d|item-\d{1,2})$/.test(slot)) return { error: "remove" };
   if (was && !/^(stock:[a-z0-9-]{1,40}|upload:[0-9a-f]{32})$/.test(was)) return { error: "remove" };
   return dropPhoto(env, slug, slot, was);
 }
@@ -266,80 +279,5 @@ export async function servePreviewPhoto(env, slug, id, content) {
   return photoResponse(env, slug, id, { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" });
 }
 
-// 完成頁的小腳本（/_z/upload.js，只有後台的網域有，客戶的網站沒有任何腳本）。
-// 手機照片通常 3–8 MB，超過上限，而伺服器沒辦法縮圖，所以送出前先在瀏覽器裡縮小：
-// 檔案超過 PHOTO_SHRINK_OVER 或長邊超過 PHOTO_SHRINK_SIDE 時，用 canvas 縮到長邊 PHOTO_SHRINK_SIDE 以內、
-// 重新存成 JPEG，再換掉表單裡的檔案。任何一步失敗就照原樣送出，由伺服器決定收不收。
-// 這只是幫忙：伺服器對每一個上傳的檔案做一樣的檢查，不會因為「瀏覽器處理過」就放鬆。
-export const UPLOAD_JS = `(function () {
-  "use strict";
-  var OVER = ${PHOTO_SHRINK_OVER};
-  var SIDE = ${PHOTO_SHRINK_SIDE};
-  var LIMIT = ${PHOTO_MAX - 100_000};
-  var STEPS = [[SIDE, 0.85], [1600, 0.8], [1200, 0.75]];
-  var form = document.querySelector("form[data-photo-form]");
-  if (!form || !window.createImageBitmap || !window.DataTransfer || !window.File) return;
-  var input = form.querySelector('input[type="file"]');
-  var button = form.querySelector('button[type="submit"]');
-  var label = button.textContent;
-  var sending = false;
-
-  function encode(bitmap, side, quality) {
-    var scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
-    var canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    var context = canvas.getContext("2d");
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return new Promise(function (resolve) {
-      canvas.toBlob(resolve, "image/jpeg", quality);
-    });
-  }
-
-  function shrink(file) {
-    return createImageBitmap(file, { imageOrientation: "from-image" }).then(function (bitmap) {
-      if (file.size <= OVER && Math.max(bitmap.width, bitmap.height) <= SIDE) return null;
-      var step = 0;
-      function next() {
-        return encode(bitmap, STEPS[step][0], STEPS[step][1]).then(function (blob) {
-          step += 1;
-          if (blob && blob.type === "image/jpeg" && blob.size <= LIMIT) return blob;
-          return step < STEPS.length ? next() : null;
-        });
-      }
-      return next();
-    });
-  }
-
-  function send() {
-    sending = true;
-    form.submit();
-  }
-
-  form.addEventListener("submit", function (event) {
-    var file = input.files && input.files[0];
-    if (sending || !file) return;
-    event.preventDefault();
-    sending = true;
-    button.disabled = true;
-    button.textContent = "處理中…";
-    shrink(file)
-      .then(function (blob) {
-        if (!blob) return;
-        var transfer = new DataTransfer();
-        transfer.items.add(new File([blob], "photo.jpg", { type: "image/jpeg" }));
-        input.files = transfer.files;
-      })
-      .catch(function () {})
-      .then(send);
-  });
-
-  window.addEventListener("pageshow", function () {
-    sending = false;
-    button.disabled = false;
-    button.textContent = label;
-  });
-})();
-`;
+// 完成頁的小腳本（/_z/upload.js）在 src/browser.js，和生成表單的那一支共用縮圖與量照片的程式。
+export { UPLOAD_JS } from "./browser.js";

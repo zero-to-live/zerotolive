@@ -50,21 +50,24 @@ function join(parts) {
   return out;
 }
 
-const sized = (type, width, height, parts) =>
-  width < SIDE_MIN || height < SIDE_MIN || width > SIDE_MAX || height > SIDE_MAX || width * height > PIXELS_MAX
+// extra：turned（顯示時要轉 90 度，寬高對調）、alpha（檔案說它有透明的地方）。
+const sized = (type, width, height, parts, min, extra = {}) =>
+  width < min || height < min || width > SIDE_MAX || height > SIDE_MAX || width * height > PIXELS_MAX
     ? fail("dimensions")
-    : { ok: true, type, width, height, bytes: join(parts) };
+    : { ok: true, type, width, height, turned: false, alpha: false, ...extra, bytes: join(parts) };
 
 // 色彩描述檔的開頭 128 個位元組是固定格式：前 4 個位元組是整份的長度，第 36 個位元組起是 "acsp"。
 // bytes 從 start 開始是描述檔，size 是整份的長度（可以分散在好幾段，所以只要求開頭這一段至少有 128 個位元組）。
 const validProfile = (bytes, start, available, size) =>
   available >= 128 && size >= 128 && size <= ICC_MAX && u32(bytes, start) === size && starts(bytes, start + 36, "acsp");
 
-export function inspect(bytes) {
+// min：寬和高最少幾個像素。Logo 常常是一條細長的，所以可以給小一點的值（LOGO_SIDE_MIN）。
+export const LOGO_SIDE_MIN = 48;
+export function inspect(bytes, min = SIDE_MIN) {
   if (!(bytes instanceof Uint8Array) || bytes.length < 16) return fail("type");
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return jpeg(bytes);
-  if (starts(bytes, 0, "\x89PNG\r\n\x1a\n")) return png(bytes);
-  if (starts(bytes, 0, "RIFF") && starts(bytes, 8, "WEBP")) return webp(bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return jpeg(bytes, min);
+  if (starts(bytes, 0, "\x89PNG\r\n\x1a\n")) return png(bytes, min);
+  if (starts(bytes, 0, "RIFF") && starts(bytes, 8, "WEBP")) return webp(bytes, min);
   return fail("type");
 }
 
@@ -144,7 +147,7 @@ const SCANS_MAX = 128;
 // 一張正常的照片只有幾十段。段落多到不合理的（用幾十萬個空段落拖慢檢查）直接不收。
 const SEGMENTS_MAX = 1024;
 
-function jpeg(bytes) {
+function jpeg(bytes, min) {
   const end = bytes.length;
   const parts = [bytes.subarray(0, 2)];
   // 方向的 EXIF 要放在 JFIF 標頭後面（沒有 JFIF 就緊接在檔頭後面），先記住位置。
@@ -279,7 +282,7 @@ function jpeg(bytes) {
     }
   }
   if (orientation > 1) parts.splice(exifAt, 0, orientationSegment(orientation));
-  return sized("image/jpeg", width, height, parts);
+  return sized("image/jpeg", width, height, parts, min, { turned: orientation >= 5 });
 }
 
 // ---------- PNG ----------
@@ -329,7 +332,7 @@ function pngProfile(bytes, start, length) {
   return out;
 }
 
-function png(bytes) {
+function png(bytes, min) {
   const end = bytes.length;
   const parts = [bytes.subarray(0, 8)];
   const seen = new Set();
@@ -404,7 +407,7 @@ function png(bytes) {
     }
     offset = next;
   }
-  return sized("image/png", width, height, parts);
+  return sized("image/png", width, height, parts, min, { alpha: color === 4 || color === 6 || seen.has("tRNS") });
 }
 
 // ---------- WebP ----------
@@ -430,7 +433,7 @@ const WEBP_ANIMATION = 0x02;
 // 一張靜態的 WebP 最多就是標頭、色彩描述檔、透明、影像、EXIF、XMP 幾塊。
 const WEBP_CHUNKS_MAX = 64;
 
-function webp(bytes) {
+function webp(bytes, min) {
   const end = bytes.length;
   // RIFF 標頭寫的長度要和檔案完全一樣：少了是被截斷，多了是後面還接著別的東西。
   const riff = u32le(bytes, 4);
@@ -514,5 +517,5 @@ function webp(bytes) {
   head[6] = (total >>> 16) & 255;
   head[7] = (total >>> 24) & 255;
   parts[0] = head;
-  return sized("image/webp", size.width, size.height, parts);
+  return sized("image/webp", size.width, size.height, parts, min, { alpha: Boolean(extended && extended.flags & WEBP_ALPHA) || String.fromCharCode(...image.subarray(0, 4)) === "VP8L" });
 }

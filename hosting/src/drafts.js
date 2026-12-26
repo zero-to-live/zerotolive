@@ -89,7 +89,7 @@ export function merge(base, change) {
 
 // 修改只能改文字與配色。下面這些一律沿用原本的（source），不管送進來的是什麼：
 // - 版型：不能換。
-// - 封面、故事、相簿的照片：原樣沿用。
+// - 封面、故事、相簿、Logo 的照片（和它們的對焦位置）：原樣沿用。
 // - 品項的照片：只能是原本某個品項的那一張（跟著品項換順序），每一張最多用一次；其餘的清空。
 // - 提醒清單（missing）：只能拿掉，不能加。
 function guard(candidate, source) {
@@ -202,7 +202,7 @@ export async function restorePrevious(env, slug, { live, prev } = {}) {
   if (wanted.some((id) => !found.has(id))) {
     const gone = (ref) => ref.startsWith("upload:") && !found.has(ref.slice(7));
     const fixed = structuredClone(state.prev.content);
-    for (const key of ["hero", "story"]) if (gone(fixed.photos[key])) fixed.photos[key] = "";
+    for (const key of ["hero", "story", "logo"]) if (gone(fixed.photos[key])) fixed.photos[key] = "";
     fixed.photos.gallery = fixed.photos.gallery.filter((ref) => !gone(ref));
     for (const item of fixed.items.list) if (gone(item.photo)) item.photo = "";
     const content = normalize(fixed);

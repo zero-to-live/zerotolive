@@ -4,7 +4,7 @@ import { deniedPage, discardPage, editPage, reviewPage } from "./edit-pages.js";
 import { flashCookie, hash, readCookie, readFlash, readForm, redirect, spendFlash } from "./http.js";
 import { EDIT_BODY_MAX } from "./limits.js";
 import * as pages from "./pages.js";
-import { servePreviewPhoto } from "./photos.js";
+import { readShots, servePreviewPhoto } from "./photos.js";
 import { ownsSite } from "./sites.js";
 
 // 修改網站的網址（後台的網域）。呼叫前 index.js 已經確認過：方法是 GET 或 POST，POST 通過了 sameOrigin()。
@@ -58,18 +58,21 @@ export async function handleEdit(request, env, { slug, action = "", method, url,
     // 過期的草稿不能接著改（存了也發布不了），帶去說明的那一頁。
     if (draft?.stale) return redirect(`/edit/${slug}/review`);
     const source = draft?.content ?? live.content;
-    const view = { slug, source, basis: basisOf(state), draft: Boolean(draft), fields: toFields(source), errors: {} };
+    // 照片量到的樣子：「照你的照片配的」那幾個選項用。照片有變時 basis 也會變，所以表單和送出時看到的是同一批。
+    const shots = await readShots(env, slug);
+    const view = { slug, source, basis: basisOf(state), draft: Boolean(draft), fields: toFields(source, shots), shots, errors: {} };
     if (method === "GET") return editPage(view);
 
     const form = await readForm(request, EDIT_BODY_MAX);
     if (!form) return editPage({ ...view, error: FORM_ERROR }, 400);
-    const { fields, errors, cleaned, content } = parseFields(form, source);
+    const { fields, errors, cleaned, content } = parseFields(form, source, shots);
     // 表單是照著舊的內容畫的：不存，照最新的內容重新畫，客戶打的字留著（照片怎麼配見 carryOver()）。
-    const moved = (latest) => {
+    const moved = async (latest) => {
+      const shots = await readShots(env, slug);
       const fresh = latest.draft?.content ?? latest.live.content;
-      const kept = carryOver(fields, fresh);
-      const problems = Object.fromEntries(Object.entries(parseFields(new URLSearchParams(kept.fields), fresh).errors));
-      return editPage({ ...view, source: fresh, basis: basisOf(latest), draft: Boolean(latest.draft), fields: kept.fields, errors: problems, kept: kept.items, error: MOVED }, 409);
+      const kept = carryOver(fields, fresh, shots);
+      const problems = Object.fromEntries(Object.entries(parseFields(new URLSearchParams(kept.fields), fresh, shots).errors));
+      return editPage({ ...view, shots, source: fresh, basis: basisOf(latest), draft: Boolean(latest.draft), fields: kept.fields, errors: problems, kept: kept.items, error: MOVED }, 409);
     };
     if (form.get("basis") !== view.basis) return moved(state);
     if (Object.keys(errors).length) return editPage({ ...view, fields, errors }, 400);

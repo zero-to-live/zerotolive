@@ -40,7 +40,7 @@ export function siteCssPath(content) {
 
 // 網址 → { css, fresh }。fresh：網址上的雜湊和現在的樣式一樣（可以留很久）；不一樣（剛改版、舊的頁面）照樣給，但只留一下子。
 export function siteCssFor(pathname) {
-  const match = /^\/_z\/site-([a-z.]{1,200})\.([a-z0-9]{1,8})\.css$/.exec(pathname);
+  const match = /^\/_z\/site-([a-z0-9.-]{1,200})\.([a-z0-9]{1,8})\.css$/.exec(pathname);
   if (!match) return null;
   const sheet = siteCss(match[1]);
   return sheet ? { css: sheet.css, fresh: sheet.tag === match[2] } : null;

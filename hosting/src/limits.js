@@ -25,3 +25,18 @@ export const PHOTO_SHRINK_SIDE = 2000;
 export const PREVIEW_HOURS = 48;
 // 做完一件事轉回頁面時，那句話的代號放在一個很快就過期的 Cookie 裡（見 src/http.js 的 flashCookie()）。
 export const FLASH_SECONDS = 60;
+// 生成時一起放照片：Logo 一張、封面一張、其他最多 MORE_MAX 張。
+// - CREATE_PHOTO_SIDE／CREATE_PHOTO_BYTES：瀏覽器先縮到長邊這麼多、一張最多這麼大（六張大約 2.4 MB）。
+// - LOGO_SHRINK_SIDE：Logo 的長邊。SMALL_SIDE：給 AI 看的縮小版的長邊（有接 AI 才會送）；SMALL_MAX：一張最多幾個位元組。
+// - CREATE_BYTES：這一次全部的照片加起來最多多少（沒有腳本、沒縮小的也算）。CREATE_BODY_MAX：整個請求的上限。
+//   解析表單時同一份內容會在記憶體裡放好幾份，寫進 D1 時每個位元組還要轉成文字，所以比一個網站的上限（6 MB）小。
+export const MORE_MAX = 4;
+export const CREATE_PHOTO_SIDE = 1600;
+export const CREATE_PHOTO_BYTES = 400_000;
+export const LOGO_SHRINK_SIDE = 640;
+export const SMALL_SIDE = 512;
+export const SMALL_MAX = 130_000;
+export const CREATE_BYTES = 4_500_000;
+export const CREATE_BODY_MAX = CREATE_BYTES + 6 * SMALL_MAX + 64 * 1024;
+// 量照片的結果（隱藏欄位 seen）最多幾個字元。
+export const SEEN_MAX = 4000;

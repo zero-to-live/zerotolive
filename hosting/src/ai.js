@@ -446,11 +446,14 @@ const quote = (text) => `<<<\n${text.replace(/<{3,}|>{3,}/g, " ")}\n>>>`;
 
 // 回傳 { content, reason, meta }。content 為 null 代表 AI 沒有給出能用的內容，由 generate() 改用 fallback()。
 // 聯絡方式、地址、時間不交給模型，也不從模型拿；照片也不是。
-export async function generateWithAI(env, prompt) {
-  const source = makeSource(prompt);
+// hints：看圖的 AI（src/vision.js 的 hintsFrom()）認出來的 { nouns（通用的東西，來自我們自己的清單）, trade（行業） }，可以沒有。
+// 它們算是「客戶給的」，所以可以寫進文案；但只有清單上的通用名稱，不會有店名、價格或聯絡方式。
+export async function generateWithAI(env, prompt, hints = {}) {
+  const nouns = hints.nouns ?? [];
+  const source = makeSource(prompt, ...nouns);
   const messages = [
     { role: "system", content: systemPrompt() },
-    { role: "user", content: `客戶寫的話：\n${quote(prompt)}` },
+    { role: "user", content: `客戶寫的話：\n${quote(prompt || "（沒有寫）")}${nouns.length || hints.trade ? `\n\n客戶的照片裡看得到的（系統整理的，只能當成一般的東西來寫，不要說是招牌、不要加形容）：${[hints.trade ? `像是${hints.trade}` : "", ...nouns].filter(Boolean).join("、")}` : ""}` },
   ];
   let removed = [];
   const { value, reason, meta } = await ask(env, messages, {

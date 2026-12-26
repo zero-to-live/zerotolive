@@ -2,6 +2,7 @@ import { ICONS } from "./icons.js";
 import { STOCK } from "./stock.js";
 import { palettesFor, settle } from "./look.js";
 import { PALETTE_IDS } from "./palettes.js";
+import { FOCUS, LOGO_LOOKS } from "./seen.js";
 
 // 網站內容的格式。不管內容是 AI 寫的還是客戶改的，都先經過 normalize()：
 // 只留認得的欄位、限制長度與數量、版型與配色只能從清單裡選。版面永遠由我們決定。
@@ -58,6 +59,21 @@ function photo(value, template, { stock = true } = {}) {
   if (!stock || template === "portfolio" || !value.startsWith("stock:")) return "";
   const id = value.slice(6);
   return Object.hasOwn(STOCK, id) && STOCK[id].templates.includes(template) ? value : "";
+}
+
+// 照片的位置。logo 與 gallery 只能是客戶上傳的；logoLook 是 Logo 要怎麼放才看得清楚（src/seen.js 的 LOGO_LOOKS），沒有 Logo 就是空的；
+// focus 是每一張上傳的照片主角在哪裡（{ 代號: FOCUS 其中一個 }，裁切時對準那裡），只留真的有用到的照片，順序照畫面。
+function pictures(input, template, items) {
+  const gallery = list(input.gallery, 6, (item) => photo(item, template, { stock: false }));
+  const out = { hero: photo(input.hero, template), story: photo(input.story, template), gallery, logo: photo(input.logo, template, { stock: false }) };
+  out.logoLook = out.logo ? pick(input.logoLook, LOGO_LOOKS, "any-mark") : "";
+  const wanted = object(input.focus);
+  out.focus = {};
+  for (const ref of [out.hero, out.story, ...gallery, ...items.map((item) => item.photo)]) {
+    const id = ref.startsWith("upload:") ? ref.slice(7) : "";
+    if (id && Object.hasOwn(wanted, id) && FOCUS.includes(wanted[id])) out.focus[id] = wanted[id];
+  }
+  return out;
 }
 
 // 每個欄位最多幾個字、每個清單最多幾列。normalize() 與修改網站的表單（src/edit.js）用同一份，
@@ -135,14 +151,11 @@ export function normalize(raw) {
       return row.label && row.value ? row : null;
     }),
     contact: { title: text(contact.title, L.contact.title), text: text(contact.text, L.contact.text) },
-    // hero、story 可以是示意照片或客戶上傳的照片；gallery（作品、店內照片）只能是客戶上傳的。
-    photos: {
-      hero: photo(photos.hero, template),
-      story: photo(photos.story, template),
-      gallery: list(photos.gallery, 6, (item) => photo(item, template, { stock: false })),
-    },
+    // hero、story 可以是示意照片或客戶上傳的照片；gallery（作品、店內照片）與 logo 只能是客戶上傳的。見 pictures()。
+    photos: null,
     // 客戶還沒提供、建議補上的資料。只顯示在完成頁，不會出現在公開網站上。
     missing: list(input.missing, L.missing.rows, (item) => text(item, L.missing.text)),
   };
+  content.photos = pictures(photos, template, content.items.list);
   return content.name && content.hero.headline.length ? content : null;
 }

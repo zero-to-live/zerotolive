@@ -16,6 +16,9 @@ import { donePage, noteFor, noteQuery, NOTES, readNote } from "../src/pages.js";
 import { STOCK } from "../src/stock.js";
 import { PHOTO_CACHE, PHOTO_ERRORS, photoSlots, placePhoto, removePhoto, UPLOAD_JS, uploadIds } from "../src/photos.js";
 
+// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
+const NO_LOGO = { logo: "", logoLook: "", focus: {} };
+
 // 客戶上傳照片。圖片檔是測試開始時用 Python 的 PIL 現做的真檔案（放在暫存資料夾），
 // 處理後的檔案再交給 PIL 打開，證明「還是同一張圖，只是附加資料不見了」。
 // 需要 python3 與 Pillow（含 WebP）；沒有的話整份測試會失敗並說明原因，不會默默跳過。
@@ -827,9 +830,9 @@ describe("完成頁的小腳本", () => {
   it("只做縮圖這一件事：不連外、不碰 Cookie、不用 eval 或 innerHTML", () => {
     assert.doesNotMatch(UPLOAD_JS, /fetch|XMLHttpRequest|cookie|eval|innerHTML|outerHTML|document\.write|location|https?:|import|localStorage|postMessage|new Function/);
     assert.match(UPLOAD_JS, /imageOrientation: "from-image"/);
-    assert.match(UPLOAD_JS, /"image\/jpeg", quality/);
+    assert.match(UPLOAD_JS, /encode\(bitmap, STEPS, LIMIT, "image\/jpeg"\)/);
     assert.match(UPLOAD_JS, /var OVER = 1000000;\n  var SIDE = 2000;/);
-    assert.match(UPLOAD_JS, /\.catch\(function \(\) \{\}\)\n      \.then\(send\)/);
+    assert.match(UPLOAD_JS, /\.catch\(function \(\) \{\}\)\n      \.then\(function \(\) \{ form\.submit\(\); \}\)/);
     // 語法正確（不執行）。
     new Function(UPLOAD_JS);
   });
@@ -968,10 +971,10 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
       assert.ok(owner.text.includes(`<form method="post" action="/done/${site.slug}/photo" enctype="multipart/form-data" data-photo-form>`));
       assert.ok(owner.text.includes('<input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>'));
       const options = [...owner.text.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map((match) => [match[1], match[2]]);
-      assert.deepEqual(options.slice(0, 3), [["hero", "封面照片"], ["story", "關於區塊的照片"], ["gallery", "相簿（作品或店內照片）（0／6）"]]);
+      assert.deepEqual(options.slice(0, 4), [["hero", "封面照片"], ["logo", "Logo"], ["story", "關於區塊的照片"], ["gallery", "相簿（作品或店內照片）（0／6）"]]);
       const items = state(site.slug).content.items.list;
       assert.ok(items.length >= 2);
-      assert.deepEqual(options.slice(3), items.map((item, index) => [`item-${index}`, `品項「${item.name}」的照片`]));
+      assert.deepEqual(options.slice(4), items.map((item, index) => [`item-${index}`, `品項「${item.name}」的照片`]));
       for (const part of ["最大 1.5 MB", "存檔前會移除拍攝地點、裝置等隱藏資訊。", "最多留 12 張、合計 6 MB", "現在留著 0 張、0 MB", "還可以再放 12 張", "剛換掉或拿掉的照片會先留著、也算在裡面"]) assert.ok(owner.text.includes(part), part);
       // 說的是實際做到的事：不說「全部」「所有」附加資料都拿掉。
       assert.doesNotMatch(owner.text, /都會拿掉|所有(?:的)?(?:附加|隱藏)?資[料訊]/);
@@ -991,7 +994,7 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
       assert.doesNotMatch(owner.headers["content-security-policy"], /unsafe|\*|data:|blob:|connect-src|img-src/);
       assert.deepEqual(owner.text.match(/<script[^>]*>[^<]*<\/script>/g), ['<script src="/_z/upload.js" defer></script>']);
       assert.doesNotMatch(owner.text, /\son[a-z]+=|javascript:|<style|\sstyle=/i);
-      for (const response of [await send(BASE), await send(site.host), await send(BASE, "/nothing")]) {
+      for (const response of [await send(site.host), await send(BASE, "/nothing")]) {
         assert.doesNotMatch(response.headers["content-security-policy"], /script-src/);
         assert.doesNotMatch(response.text, /<script/);
       }
@@ -1587,7 +1590,7 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
       assert.equal((await send(site.host)).text.includes(`/_z/stock/${hero.slice(6)}.jpg`), shown(hero));
       assert.equal((await ownerPage(site)).includes(`name="was" value="${hero}"`), shown(hero));
       assert.equal((await remove(site, "hero", { was: hero })).status, 303);
-      assert.deepEqual(state(site.slug).content.photos, { hero: "", story, gallery: [] });
+      assert.deepEqual(state(site.slug).content.photos, { hero: "", story, gallery: [], ...NO_LOGO });
       assert.ok(!(await send(site.host)).text.includes(`/_z/stock/${hero.slice(6)}.jpg`));
       // 之後再上傳、再拿掉別的照片，封面都還是空的。
       assert.equal((await upload(site, "gallery", "edge200.jpg")).status, 303);
@@ -1595,7 +1598,7 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
       assert.equal((await remove(site, "story")).status, 303);
       assert.equal((await remove(site, "gallery-0")).status, 303);
       const now = state(site.slug);
-      assert.deepEqual(now.content.photos, { hero: "", story: "", gallery: [] });
+      assert.deepEqual(now.content.photos, { hero: "", story: "", gallery: [], ...NO_LOGO });
       assert.deepEqual([now.live, now.versions.length, now.photos.length], [5, 2, 1]);
       const html = (await send(site.host)).text;
       assert.doesNotMatch(html, /\/_z\/stock\/|\/_z\/photo\/|示意圖/);

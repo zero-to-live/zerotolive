@@ -32,7 +32,7 @@ export const prune = (env, slug) =>
        AND version NOT IN (SELECT live_version FROM sites WHERE slug = ?1 UNION ALL SELECT COALESCE(prev_version, live_version) FROM sites WHERE slug = ?1)`,
   ).bind(slug);
 
-// 刪掉三份內容都用不到的照片。「用到」看的是內容裡放照片的位置（封面、故事、相簿、每個品項），
+// 刪掉三份內容都用不到的照片。「用到」看的是內容裡放照片的位置（封面、故事、Logo、相簿、每個品項），
 // 文字欄位裡剛好寫著一樣的字不算。條件整個寫在 SQL 裡、看的是刪除當下資料庫裡的內容，
 // 所以不管前面幾句有沒有成功、有沒有別的請求插進來，都不會刪到還用得到的照片。
 export const sweep = (env, slug) =>
@@ -44,6 +44,7 @@ export const sweep = (env, slug) =>
      ), refs (ref) AS (
        SELECT json_extract(content, '$.photos.hero') FROM kept
        UNION ALL SELECT json_extract(content, '$.photos.story') FROM kept
+       UNION ALL SELECT json_extract(content, '$.photos.logo') FROM kept
        UNION ALL SELECT shot.value FROM kept, json_each(kept.content, '$.photos.gallery') AS shot WHERE shot.type = 'text'
        UNION ALL SELECT json_extract(item.value, '$.photo') FROM kept, json_each(kept.content, '$.items.list') AS item WHERE item.type = 'object'
      )

@@ -7,7 +7,7 @@ import { editPage } from "../src/edit-pages.js";
 import { generate, samples } from "../src/generate.js";
 import { AXES, AXIS_IDS, alternatives, compose, CUES, defaultLook, describe as describeLook, distance, LEGACY, lookKey, optionsOf, palettesFor, parseKey, problem, RULES, settle, shapeKey, valid } from "../src/look.js";
 import { donePage, sitePage } from "../src/pages.js";
-import { contrast, PALETTE_IDS, PALETTES, SURFACES, THEME } from "../src/palettes.js";
+import { contrast, PALETTE_IDS, PALETTES, SURFACES, THEME, isFlooded } from "../src/palettes.js";
 import { siteCss, siteCssFor, siteCssPath } from "../src/site-css.js";
 import { PARTS, siteBody } from "../src/site-html.js";
 import { DETAIL_CSS, PHOTO_CSS, TYPE_CSS } from "../src/site/base.js";
@@ -210,6 +210,7 @@ describe("規則", () => {
     const known = (axis, id) => {
       if (axis === "template") return TEMPLATE_IDS.includes(id);
       if (axis === "palette") return PALETTE_IDS.includes(id);
+      if (axis === "flooded") return ["yes", "no"].includes(id);
       if (axis === "kind") return ["light", "dark", "sat"].includes(id);
       return Object.hasOwn(AXES, axis) && Object.hasOwn(AXES[axis], id);
     };
@@ -236,6 +237,10 @@ describe("規則", () => {
             if (axis === "kind") {
               const palette = PALETTE_IDS.find((name) => kindOf(name) === id);
               bad.palette = palette;
+              return true;
+            }
+            if (axis === "flooded") {
+              bad.palette = PALETTE_IDS.find((name) => isFlooded(name) === (id === "yes"));
               return true;
             }
             if (axis === "palette") {

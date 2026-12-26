@@ -1,9 +1,9 @@
 import { LIMITS, TEMPLATES } from "./content.js";
-import { CUSTOM, ICON_NAMES, INFO_LABELS, lookChoices, PALETTES, WORDS } from "./edit.js";
+import { CUSTOM, ICON_NAMES, INFO_LABELS, lookChoices, SLOTS, WORDS } from "./edit.js";
 import { escape, page } from "./html.js";
 import { ICONS } from "./icons.js";
 import { AXES, optionsOf } from "./look.js";
-import { PALETTES as PALETTE_DATA } from "./palettes.js";
+import { isPhotoPalette, PALETTES as PALETTE_DATA, paletteOf } from "./palettes.js";
 
 // 修改網站的頁面（後台的網域，只有建立者看得到）：表單、「這次改了什麼」。都沒有腳本。
 // 客戶的字只會出現在輸入框的值與清單的文字裡，一律經過 escape()。
@@ -16,6 +16,15 @@ export function when(ms) {
   const date = new Date(ms + 8 * 3600 * 1000);
   const two = (value) => String(value).padStart(2, "0");
   return `${date.getUTCFullYear()} 年 ${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日 ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`;
+}
+
+// 色票的兩半：底色，與按鈕的顏色（按鈕是墨色的就用主色塊的顏色）。
+const halves = ({ surfaces }) => [surfaces.bg.bg, surfaces.bg.btn === surfaces.bg.ink ? surfaces.accent.bg : surfaces.bg.btn];
+// 固定的配色用樣式表裡的 .sw-<名稱>；照片配的顏色每個網站都不同，用 SVG 的 fill（不需要行內樣式）。
+export function swatch(id) {
+  if (!isPhotoPalette(id)) return `<span class="swatch sw-${id}" aria-hidden="true"></span>`;
+  const [left, right] = halves(paletteOf(id));
+  return `<svg class="swatch" viewBox="0 0 2 2" aria-hidden="true"><path d="M0 0h2L0 2z" fill="${left}"/><path d="M2 0v2H0z" fill="${right}"/></svg>`;
 }
 
 export const STYLE_EDIT = `
@@ -69,8 +78,9 @@ a.quiet{display:flex;justify-content:center;margin-top:1rem;color:#71717a;font-s
 .edit .choice:has(input:checked){border-color:#047857;outline:2px solid #a7f3d0}
 .edit .swatch{flex:none;width:1.75rem;height:1.75rem;border-radius:50%;border:1px solid rgba(0,0,0,.15)}
 ${Object.entries(PALETTE_DATA)
-  .map(([name, { surfaces }]) => `.sw-${name}{background:linear-gradient(135deg,${surfaces.bg.bg} 0 50%,${surfaces.bg.btn === surfaces.bg.ink ? surfaces.accent.bg : surfaces.bg.btn} 50% 100%)}`)
+  .map(([name, palette]) => `.sw-${name}{background:linear-gradient(135deg,${halves(palette).join(" 0 50%,")} 50% 100%)}`)
   .join("\n")}
+.edit .look .mine{display:inline-block;margin-left:.5rem;padding:0 .5rem;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-size:.75rem;font-weight:700;vertical-align:middle}
 .edit .looks{grid-template-columns:minmax(0,1fr)}
 .edit .look{align-items:flex-start;min-height:2.75rem}
 .edit .look input{margin-top:.4rem}
@@ -80,7 +90,7 @@ ${Object.entries(PALETTE_DATA)
 .edit .pal legend small{font-weight:400;color:#71717a}
 @supports selector(:has(*)){
 .edit .pal{display:none}
-${["now", ..."abcdef"].map((slot) => `.edit:has(input[name=look][data-slot=${slot}]:checked) .pal-${slot}`).join(",")}{display:grid}
+${SLOTS.map((slot) => `.edit:has(input[name=look][data-slot=${slot}]:checked) .pal-${slot}`).join(",")}{display:grid}
 .edit .pal legend small{display:none}
 }
 .edit .has-photo{margin:.75rem 0 0;font-size:.875rem;color:#52525b}
@@ -181,7 +191,8 @@ const ABSENT = "現在不會出現在網站上";
 export function editPage(view, status = 200) {
   const { slug, source, fields, errors, basis } = view;
   const words = WORDS[source.template];
-  const choices = lookChoices(source);
+  const choices = lookChoices(source, view.shots);
+  const photoMatched = choices.some((choice) => choice.photo);
   // 品項的小圖示只有「表格清單」那種排法會畫出來；這個版型用不到的話，表單不問，原本的值用隱藏欄位照樣帶著。
   const iconStyles = optionsOf(source.template, "items").includes("sheet") ? AXES.items.sheet.label : "";
   const usesIcons = iconStyles !== "";
@@ -195,10 +206,11 @@ ${field(view, "tagline", "一句話介紹", L.tagline, { placeholder: "例如：
 ${choices
   .map(
     (choice) =>
-      `<label class="choice look"><input type="radio" name="look" value="${choice.key}" data-slot="${choice.slot}"${fields.look === choice.key ? " checked" : ""}><span class="swatch sw-${choice.palette}" aria-hidden="true"></span><span><strong>${choice.title}${choice.now ? '<span class="now">現在的樣子</span>' : ""}</strong><small>${choice.sub}</small></span></label>`,
+      `<label class="choice look"><input type="radio" name="look" value="${choice.key}" data-slot="${choice.slot}"${fields.look === choice.key ? " checked" : ""}>${swatch(choice.palette)}<span><strong>${choice.title}${choice.now ? '<span class="now">現在的樣子</span>' : ""}${choice.photo ? '<span class="mine">照你的照片配的</span>' : ""}</strong><small>${choice.sub}</small></span></label>`,
   )
   .join("\n")}
 </fieldset>
+${photoMatched ? `<p class="muted small hint">標著「照你的照片配的」那幾個，顏色和排法是看你放的照片與 Logo 決定的。</p>` : ""}
 <p class="muted small hint">樣子決定整個網站長什麼樣：第一個畫面怎麼排、字體、照片怎麼放。每一個都是搭配好的，換了之後內容都還在；存起來以後可以先看預覽，不喜歡再換回來。</p>
 ${choices
   .map(
@@ -207,7 +219,7 @@ ${choices
 ${choice.palettes
   .map(
     (name) =>
-      `<label class="choice"><input type="radio" name="palette.${choice.slot}" value="${name}"${fields[`palette.${choice.slot}`] === name ? " checked" : ""}><span class="swatch sw-${name}" aria-hidden="true"></span>${PALETTES[name]}</label>`,
+      `<label class="choice"><input type="radio" name="palette.${choice.slot}" value="${name}"${fields[`palette.${choice.slot}`] === name ? " checked" : ""}>${swatch(name)}${choice.labels[name]}</label>`,
   )
   .join("\n")}
 </fieldset>`,

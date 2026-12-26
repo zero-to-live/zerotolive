@@ -1,15 +1,18 @@
+import { CREATE_JS } from "./browser.js";
+import { readCreate, readShots as readFiles } from "./create.js";
 import { readState } from "./drafts.js";
 import { WORDS } from "./edit.js";
 import { STYLE_EDIT } from "./edit-pages.js";
 import { EDIT_PATH, handleEdit, showPreview } from "./edit-routes.js";
 import { generate } from "./generate.js";
 import { STYLE, STYLE_EXTRA, STYLE_TODO } from "./html.js";
-import { readCookie, readFlash, readForm, redirect, sameOrigin, spendFlash } from "./http.js";
+import { readCookie, readFlash, redirect, sameOrigin, spendFlash } from "./http.js";
 import { CONTACT_MAX, EXTRA_MAX, PROMPT_MAX } from "./limits.js";
 import * as pages from "./pages.js";
-import { PHOTO_ERRORS, PHOTO_ID, photoUsage, receivePhoto, receiveRemoval, servePhoto, UPLOAD_JS } from "./photos.js";
+import { PHOTO_ERRORS, PHOTO_ID, photoUsage, readShots, receivePhoto, receiveRemoval, servePhoto, UPLOAD_JS } from "./photos.js";
 import { siteCssFor } from "./site-css.js";
 import { createSite, liveSite, ownsSite, SLUG } from "./sites.js";
+import { readPictures } from "./vision.js";
 
 const PREVIEW_PATH = /^\/_z\/preview\/([0-9a-f]{64})(?:\/photo\/([0-9a-f]{32}))?$/;
 
@@ -18,7 +21,7 @@ const css = (body, cache = "public, max-age=300") =>
     headers: { "content-type": "text/css; charset=utf-8", "cache-control": cache, "x-content-type-options": "nosniff" },
   });
 
-// 完成頁的小腳本。只有後台的網域送，客戶的網站拿不到。
+// 首頁（生成的表單）與完成頁的小腳本。只有後台的網域送，客戶的網站拿不到。
 const script = (body) =>
   new Response(body, {
     headers: {
@@ -29,9 +32,16 @@ const script = (body) =>
     },
   });
 
+const CREATE_ERRORS = {
+  total: "現在放照片的空間滿了。可以先不放照片做好網站，之後再放。",
+  busy: "現在太忙了，請稍後再試一次。",
+};
+
 async function create(request, env) {
-  const data = await readForm(request);
-  if (!data) return pages.createPage({ error: "送出的內容太長或格式不對，請再試一次。" }, 400);
+  const ai = Boolean(env.AI);
+  const received = await readCreate(request);
+  if (received.error) return pages.createPage({ ai, error: received.error }, received.status);
+  const { data, files } = received;
   const line = (value) =>
     String(value ?? "")
       .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, " ")
@@ -42,7 +52,11 @@ async function create(request, env) {
   const address = line(data.get("address"));
   const hours = line(data.get("hours"));
   const filled = { prompt, contact, address, hours };
-  if (!prompt) return pages.createPage({ ...filled, error: "請先寫一兩句話，告訴我們你要做什麼網站。" }, 400);
+  const photos = files.logo.length + files.cover.length + files.more.length;
+  // 出錯時把字留在表單裡。照片留不住（瀏覽器不讓我們幫忙選檔案），所以要明講得重選。
+  const again = (error, status) => pages.createPage({ ...filled, ai, error, reselect: photos > 0 }, status);
+  // 先檢查字再看照片：字不對就不用處理照片。有接 AI 又有照片時，可以一個字都不寫。
+  if (!prompt && !(ai && photos)) return again("請先寫一兩句話，告訴我們你要做什麼網站。", 400);
   for (const [value, max, label] of [
     [prompt, PROMPT_MAX, "介紹"],
     [contact, CONTACT_MAX, "聯絡方式"],
@@ -50,13 +64,16 @@ async function create(request, env) {
     [hours, EXTRA_MAX, "營業／服務時間"],
   ]) {
     const length = [...value].length;
-    if (length > max) return pages.createPage({ ...filled, error: `${label}最多 ${max} 個字，現在是 ${length} 個字。` }, 400);
+    if (length > max) return again(`${label}最多 ${max} 個字，現在是 ${length} 個字。`, 400);
   }
+  const { shots, error, status } = await readFiles(received);
+  if (error) return again(`${error}網站還沒有做。`, status);
+  if (ai) await readPictures(env, shots);
 
-  const { content, source, reason } = await generate(env, filled);
-  if (!content) return pages.createPage({ ...filled, error: "這次沒有做成功，請換個說法再試一次。" }, 502);
-  const created = await createSite(env, content);
-  if (!created) return pages.createPage({ ...filled, error: "現在太忙了，請稍後再試一次。" }, 503);
+  const { content, source, reason } = await generate(env, { ...filled, shots });
+  if (!content) return again("這次沒有做成功，請換個說法再試一次。", 502);
+  const created = await createSite(env, content, shots);
+  if (created.error) return again(CREATE_ERRORS[created.error], 503);
   return redirect(`/done/${created.slug}${pages.noteQuery(pages.noteFor(source, reason))}`, [created.claimCookie]);
 }
 
@@ -96,8 +113,9 @@ export default {
     if (method !== "GET" && method !== "POST") return new Response(null, { status: 405 });
     if (method === "POST" && !sameOrigin(request, home)) return new Response(null, { status: 403 });
 
-    if (pathname === "/") return method === "GET" ? pages.createPage() : create(request, env);
+    if (pathname === "/") return method === "GET" ? pages.createPage({ ai: Boolean(env.AI) }) : create(request, env);
     if (pathname === "/_z/upload.js" && method === "GET") return script(UPLOAD_JS);
+    if (pathname === "/_z/create.js" && method === "GET") return script(CREATE_JS);
 
     const done = /^\/done\/([a-z0-9-]{1,40})(\/photo(\/remove)?)?$/.exec(pathname);
     const edit = done ? null : EDIT_PATH.exec(pathname);
@@ -116,7 +134,7 @@ export default {
         const versions = owner
           ? { live: live.version, liveAt: live.at, prev: prev && { version: prev.version, at: prev.at }, draft: draft && { at: draft.at }, items: WORDS[live.content.template].items }
           : null;
-        return pages.donePage({ ...view, content: live.content, versions, usage: owner ? await photoUsage(env, slug) : undefined, ...extra });
+        return pages.donePage({ ...view, content: live.content, versions, usage: owner ? await photoUsage(env, slug) : undefined, shots: owner ? await readShots(env, slug) : undefined, ...extra });
       };
       if (edit) return handleEdit(request, env, { slug, action: edit[2], method, url, base, showDone: show });
       // 剛做完的事（「發布了」……）從只顯示一次的 Cookie 讀，讀到就清掉；只給建立者看。

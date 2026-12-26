@@ -1,6 +1,6 @@
 import { normalize } from "./content.js";
 import { cookie, hash, newSecret } from "./http.js";
-import { CLAIM_DAYS } from "./limits.js";
+import { CLAIM_DAYS, PHOTOS_TOTAL_MAX } from "./limits.js";
 
 // 去掉容易看錯的字（0/o、1/l/i）。
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -13,28 +13,40 @@ function newSlug() {
 
 // 建立網站，同時發一把「認領密鑰」給建立的那個瀏覽器。之後放照片、修改網站時，
 // 要拿得出這把密鑰（ownsSite()），光知道網址的人改不了。
-export async function createSite(env, content) {
+// shots：一起放上去的照片 [{ id, type, width, height, bytes, seen }]（已經通過 inspect()，代號已經寫在 content 裡）。
+// 網站、第一版、照片在同一個 batch 裡：全部成功，或什麼都沒有。
+// 回傳 { slug, claimCookie } 或 { error }：total（全部網站放照片的空間滿了）、busy。
+export async function createSite(env, content, shots = []) {
   const now = Date.now();
   const secret = newSecret();
   const claimHash = await hash(secret);
   const json = JSON.stringify(content);
+  const bytes = shots.reduce((sum, shot) => sum + shot.bytes.length, 0);
   // 名稱是亂數產生的，撞名機率極低；真的撞到就換一個再試。
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const slug = newSlug();
-    // 兩筆一起寫入：撞名時第一筆不會新增，第二筆的條件也就不成立。
+    // 第一筆沒有新增（撞名、空間滿了）時，後面的條件也就不成立：照片認的是「這個名稱而且是這把密鑰」的網站。
     const [{ meta }] = await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO sites (slug, live_version, created_at, claim_hash) VALUES (?, 1, ?, ?) ON CONFLICT (slug) DO NOTHING",
-      ).bind(slug, now, claimHash),
-      env.DB.prepare("INSERT INTO site_versions (slug, version, content, created_at) SELECT ?, 1, ?, ? WHERE changes() = 1").bind(
-        slug,
-        json,
-        now,
+        `INSERT INTO sites (slug, live_version, created_at, claim_hash)
+         SELECT ?1, 1, ?2, ?3 WHERE ?4 = 0 OR (SELECT COALESCE(SUM(size), 0) FROM photos) + ?4 <= ?5
+         ON CONFLICT (slug) DO NOTHING`,
+      ).bind(slug, now, claimHash, bytes, PHOTOS_TOTAL_MAX),
+      env.DB.prepare("INSERT INTO site_versions (slug, version, content, created_at) SELECT ?, 1, ?, ? WHERE changes() = 1").bind(slug, json, now),
+      ...shots.map((shot) =>
+        env.DB.prepare(
+          `INSERT INTO photos (id, slug, content_type, size, width, height, created_at, bytes, seen)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM sites WHERE slug = ?2 AND claim_hash = ?10)`,
+        ).bind(shot.id, slug, shot.type, shot.bytes.length, shot.width, shot.height, now, shot.bytes, shot.seen ? JSON.stringify(shot.seen) : null, claimHash),
       ),
     ]);
     if (meta.changes === 1) return { slug, claimCookie: cookie(`claim-${slug}`, secret, CLAIM_DAYS) };
+    if (bytes) {
+      const row = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS total FROM photos").first();
+      if (row.total + bytes > PHOTOS_TOTAL_MAX) return { error: "total" };
+    }
   }
-  return null;
+  return { error: "busy" };
 }
 
 // 這個瀏覽器是不是建立這個網站的那一個：Cookie 裡的密鑰雜湊後要和資料庫裡的一樣。

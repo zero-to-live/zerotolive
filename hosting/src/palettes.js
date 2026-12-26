@@ -1,3 +1,5 @@
+import { clamp, fromLch, hueGap, toLch } from "./oklab.js";
+
 // 配色：一組配色只寫幾個「種子」顏色，其餘（次要的字、線、卡片、按鈕）用算的，
 // 而且算的時候就保證對比夠（WCAG：內文 4.5 以上），所以新增配色不用一個一個手調。
 //
@@ -67,7 +69,8 @@ function ensure(color, on, ratio, toward) {
       if (contrast(candidate, on) >= ratio) return candidate;
     }
   }
-  return end;
+  // 走到這裡的底是中間調的灰，黑白都差一點點：用比較清楚的那一個（一定有 4.5 以上）。
+  return contrast("#000000", on) >= contrast("#ffffff", on) ? "#000000" : "#ffffff";
 }
 
 // 一種底的整組變數。card：浮在這個底上的卡片的顏色。
@@ -130,11 +133,99 @@ export const PALETTES = Object.fromEntries(Object.entries(SEEDS).map(([name, see
 export const PALETTE_IDS = Object.keys(PALETTES);
 export const SURFACES = ["bg", "band", "inv", "accent", "scrim"];
 export const THEME = Object.fromEntries(Object.entries(PALETTES).map(([name, { brand, on }]) => [name, { brand, on }]));
+// ---------- 照照片配的顏色 ----------
+// 除了上面固定的配色，還有一種是從客戶的照片算出來的。內容裡只存一個代號，其餘的顏色每次用同一套算法算（所以不會存到壞的顏色）：
+//   p<種類>-<主色>-<底色調>-<第二色>，例如 pd-c98a3e-6b5a4a-3f5a46
+// - 種類：l 淺色、d 深色、s 鮮豔（紙白的底配大塊的主色）、f 鮮豔（整頁都是主色）。
+// - 三個顏色都是照片裡量到的（六個十六進位字元），不是最後畫出來的顏色：深淺與彩度會調到好看、看得清楚的範圍，只留色相的關係。
+// 任何三個顏色都算得出一組對比夠的配色（tests/photo-look.test.js 用上千組亂數與極端值檢查），所以代號只要格式對就可以用。
+const PHOTO_CODE = /^p([ldsf])-([0-9a-f]{6})-([0-9a-f]{6})-([0-9a-f]{6})$/;
+const PHOTO_KIND = { l: "light", d: "dark", s: "sat", f: "sat" };
+export const PHOTO_KIND_LETTERS = Object.keys(PHOTO_KIND);
+export const isPhotoPalette = (id) => typeof id === "string" && PHOTO_CODE.test(id);
+export const photoCode = (letter, accent, base, second) => `p${letter}-${[accent, base, second].map((color) => color.slice(1)).join("-")}`;
+// 同一組照片顏色的另一種深淺。
+export const recast = (id, letter) => `p${letter}${id.slice(2)}`;
+
+// 彩度很低的（黑白照片、水泥牆）當作沒有顏色：整站就是黑白灰，不要硬塞一個假的顏色。
+const GREY = 0.028;
+// 黃色調深會變成泥巴色，所以亮的黃色當「塊」用（深色的字壓在上面），不當字的顏色。
+const YELLOWISH = (h) => h >= 78 && h <= 118;
+
+function photoSeed(letter, accentHex, baseHex, secondHex) {
+  const a = toLch(accentHex);
+  const b = toLch(baseHex);
+  const s = toLch(secondHex);
+  const grey = a.c < GREY;
+  // 沒有顏色的照片只留一點點冷暖。
+  const hue = grey ? b.h : a.h;
+  const tint = b.c < 0.008 ? 0 : clamp(b.c * 0.4, 0.006, 0.02);
+  const baseHue = b.c < 0.008 ? hue : b.h;
+  // 第二色：要和主色分得開才用照片裡的；分不開就用主色旁邊的色相（不發明對比色）。
+  const apart = s.c >= 0.035 && hueGap(s.h, hue) >= 28;
+  const hue2 = apart ? s.h : (hue + 25) % 360;
+  const c2 = apart ? s.c : a.c * 0.7;
+  const paper = fromLch(0.97, grey ? tint * 0.5 : tint * 0.8, baseHue);
+  const night = fromLch(0.215, grey ? tint * 0.5 : clamp(tint * 1.6, 0.012, 0.03), baseHue);
+  const label = "照你的照片配的顏色";
+  const yellow = !grey && YELLOWISH(a.h);
+
+  if (letter === "d") {
+    const accent = grey ? fromLch(0.92, tint * 0.5, baseHue) : fromLch(clamp(a.l, 0.74, 0.84), clamp(a.c * 1.2, 0.1, 0.15), hue);
+    // 底跟著照片的暗部走，深但不是純黑；卡片與換底的那一區各亮一階。
+    const deep = grey ? tint * 0.4 : clamp(tint * 1.5, 0.01, 0.028);
+    const ink = fromLch(0.945, grey ? 0.003 : 0.016, baseHue);
+    const dark = fromLch(0.19, grey ? 0.004 : 0.025, hue);
+    return { label, kind: "dark", bg: fromLch(0.178, deep, baseHue), ink, accent, onAccent: dark, band: apart && !grey ? fromLch(0.25, clamp(c2 * 0.45, 0.02, 0.045), hue2) : fromLch(0.225, deep * 1.2, baseHue), bandInk: ink, inv: fromLch(0.945, grey ? 0.003 : 0.018, baseHue), invInk: night, card: fromLch(0.272, deep * 1.25, baseHue), brand: fromLch(0.178, deep, baseHue), on: accent };
+  }
+  if (letter === "f") {
+    // 整頁都是主色：亮的顏色配深字，其餘調深一點配淺字；強調的那一塊用第二色。
+    const bright = !grey && (a.l >= 0.74 || yellow);
+    const l = grey ? 0.32 : bright ? clamp(a.l, 0.8, 0.86) : clamp(a.l, 0.4, 0.5);
+    const c = grey ? tint * 0.6 : clamp(a.c, 0.1, bright ? 0.16 : 0.19);
+    const ink = bright ? fromLch(0.22, 0.035, hue) : fromLch(0.965, 0.018, baseHue);
+    const dark = fromLch(0.24, grey ? 0.004 : 0.05, hue);
+    const accent = bright ? dark : fromLch(0.84, grey ? 0.004 : apart ? clamp(c2, 0.09, 0.15) : 0.03, apart ? hue2 : baseHue);
+    return { label, kind: "sat", bg: fromLch(l, c, hue), ink, accent, onAccent: bright ? fromLch(l, c, hue) : dark, band: fromLch(bright ? l + 0.055 : l - 0.065, c * 0.85, hue), bandInk: ink, inv: bright ? dark : fromLch(0.965, 0.018, baseHue), invInk: bright ? fromLch(0.92, c * 0.6, hue) : dark, card: fromLch(bright ? l + 0.04 : l + 0.055, c * 0.92, hue), brand: fromLch(l, c, hue), on: ink };
+  }
+  if (letter === "s") {
+    // 紙白的底，主色是大塊的顏色（深藍、墨綠這種本來就深的留著深，不調亮），第二色的淺調當換底、深調當反過來的那一區。
+    const accent = grey ? fromLch(0.25, tint * 0.5, baseHue) : yellow ? fromLch(0.86, clamp(a.c * 1.25, 0.13, 0.175), hue) : a.l < 0.42 ? fromLch(clamp(a.l, 0.32, 0.42), clamp(a.c * 1.1, 0.09, 0.17), hue) : fromLch(clamp(a.l, 0.5, 0.6), clamp(a.c * 1.25, 0.14, 0.215), hue);
+    const inv = grey ? night : fromLch(0.37, clamp(c2 * 1.1, 0.075, 0.14), hue2);
+    return { label, kind: "sat", bg: fromLch(0.973, grey ? 0.002 : 0.016, grey ? baseHue : yellow ? hue : baseHue), ink: night, accent, onAccent: yellow ? night : paper, ...(yellow ? { mark: inv } : {}), band: grey ? fromLch(0.88, 0.004, baseHue) : fromLch(0.875, clamp(c2 * 0.7, 0.05, 0.1), hue2), bandInk: night, inv, invInk: paper, card: fromLch(0.99, grey ? 0 : 0.006, baseHue), brand: accent, on: yellow ? night : paper };
+  }
+  // 淺色：底是照片的色調調到很淡，主色收斂一點。
+  const accent = grey ? fromLch(0.26, tint * 0.5, baseHue) : yellow ? fromLch(0.83, clamp(a.c, 0.1, 0.15), hue) : fromLch(clamp(a.l * 0.9, 0.42, 0.55), clamp(a.c * 1.05, 0.065, 0.165), hue);
+  const inv = grey ? night : fromLch(0.3, clamp(c2 * 0.55, 0.025, 0.06), apart ? hue2 : hue);
+  return { label, kind: "light", bg: paper, ink: night, accent, onAccent: yellow ? night : fromLch(0.98, tint * 0.6, baseHue), ...(yellow ? { mark: fromLch(0.47, 0.085, hue - 12) } : {}), band: fromLch(0.915, grey ? 0.004 : clamp(tint * 1.8, 0.016, 0.038), baseHue), bandInk: night, inv, invInk: paper, card: fromLch(0.99, tint * 0.3, baseHue), brand: yellow ? night : accent, on: yellow ? accent : fromLch(0.98, tint * 0.6, baseHue) };
+}
+
+// 名稱 → 整組配色：固定的那些，或照片代號算出來的；都不是就是 null。算過的記一些在記憶體裡（數量有上限）。
+const derived = new Map();
+export function paletteOf(id) {
+  if (typeof id !== "string") return null;
+  if (Object.hasOwn(PALETTES, id)) return PALETTES[id];
+  const match = PHOTO_CODE.exec(id);
+  if (!match) return null;
+  if (!derived.has(id)) {
+    if (derived.size >= 128) derived.delete(derived.keys().next().value);
+    derived.set(id, build(photoSeed(match[1], ...match.slice(2).map((part) => `#${part}`))));
+  }
+  return derived.get(id);
+}
+export const paletteKind = (id) => paletteOf(id)?.kind;
+// 整頁的底都是鮮豔顏色的配色（搭配規則用）。
+const FLOODED = ["blueprint", "cobalt", "mango"];
+export const isFlooded = (id) => FLOODED.includes(id) || (isPhotoPalette(id) && id[1] === "f");
+// 給客戶看的名稱。照片配的那幾種只差深淺，所以加上深淺才分得出來。
+const PHOTO_LABELS = { l: "淺色", d: "深色", s: "鮮豔", f: "鮮豔，整頁上色" };
+export const paletteLabel = (id) => (isPhotoPalette(id) ? `照你的照片配的顏色（${PHOTO_LABELS[id[1]]}）` : (paletteOf(id)?.label ?? ""));
+
 export const KIND_LABELS = { light: "淺色", dark: "深色", sat: "鮮豔" };
 
 // 一個配色的 CSS：原始的顏色放在 .site 上（--<底>-<名稱>），每一種底的 class（.sf-<底>）再把它們接到區塊用的那一組變數。
 export function paletteCss(name) {
-  const { surfaces } = PALETTES[name];
+  const { surfaces } = paletteOf(name);
   const raw = SURFACES.flatMap((id) => Object.entries(surfaces[id]).map(([key, value]) => `--${id}-${key}:${value}`)).join(";");
   return `.site{${raw}}`;
 }

@@ -28,6 +28,9 @@ import { STOCK } from "../src/stock.js";
 import { compose } from "../src/look.js";
 import { PALETTE_IDS } from "../src/palettes.js";
 
+// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
+const NO_LOGO = { logo: "", logoLook: "", focus: {} };
+
 // 假的 Workers AI：replies 依序回應，每一項可以是字串、物件、Error，或 (model, input) => 其中一種。
 function fakeAI(...replies) {
   const calls = [];
@@ -388,7 +391,7 @@ describe("不相信模型：客戶沒寫過的事實都拿掉", () => {
     assert.deepEqual({ look: content.look, palette: content.palette }, compose("service", PROMPT, { photo: Boolean(content.photos.hero), items: content.items.list.length }));
     // 名稱夾了別的字，對不到客戶寫的話，改用第一句。
     assert.equal(content.name, "阿明雞排");
-    assert.deepEqual(content.photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [] });
+    assert.deepEqual(content.photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO });
     assert.deepEqual(content.items.list.map(({ name, icon, photo, tags }) => ({ name, icon, photo, tags })), [{ name: "雞排", icon: "", photo: "", tags: [] }]);
     assert.equal(content.story.text, "雞排 甜不辣");
     assert.deepEqual(content.info, []);
@@ -509,13 +512,13 @@ describe("generate()：預設的示意照片與模擬", () => {
     const none = await generate({}, { prompt: "阿明的店" });
     assert.deepEqual([food.source, service.source, portfolio.source, none.source], ["sample", "sample", "sample", "fallback"]);
     for (const result of [food, service, portfolio, none]) assert.equal(result.simulated, true);
-    assert.deepEqual(food.content.photos, { hero: "stock:food-1", story: "stock:food-2", gallery: [] });
-    assert.deepEqual(service.content.photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [] });
-    assert.deepEqual(portfolio.content.photos, { hero: "", story: "", gallery: [] });
+    assert.deepEqual(food.content.photos, { hero: "stock:food-1", story: "stock:food-2", gallery: [], ...NO_LOGO });
+    assert.deepEqual(service.content.photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO });
+    assert.deepEqual(portfolio.content.photos, { hero: "", story: "", gallery: [], ...NO_LOGO });
     assert.deepEqual(none.content.photos, service.content.photos);
     for (const id of ["food-1", "food-2", "service-1", "service-2"]) assert.ok(Object.hasOwn(STOCK, id), id);
     const ai = await generate({ AI: fakeAI(chat(good({ template: "portfolio", palette: "klein" }))) }, { prompt: PROMPT });
-    assert.deepEqual([ai.source, ai.content.photos], ["ai", { hero: "", story: "", gallery: [] }]);
+    assert.deepEqual([ai.source, ai.content.photos], ["ai", { hero: "", story: "", gallery: [], ...NO_LOGO }]);
     const aiFood = await generate({ AI: fakeAI(chat(good())) }, { prompt: PROMPT });
     assert.deepEqual(aiFood.content.photos, food.content.photos);
   });

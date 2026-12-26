@@ -1,7 +1,8 @@
 import { LIMITS, TEMPLATES, text } from "./content.js";
 import { ICONS } from "./icons.js";
-import { alternatives, AXES, describe, hash, palettesFor, shapeKey } from "./look.js";
-import { KIND_LABELS, PALETTES as PALETTE_DATA } from "./palettes.js";
+import { alternatives, AXES, describe, hash, matched, palettesFor, shapeKey, valid } from "./look.js";
+import { isPhotoPalette, KIND_LABELS, PALETTES as PALETTE_DATA, paletteKind, paletteLabel } from "./palettes.js";
+import { codesOf, lookFacts } from "./seen.js";
 
 // 修改網站的表單：內容 ↔ 表單欄位，以及「這次改了什麼」的清單。都是純函式，不碰資料庫。
 //
@@ -73,24 +74,36 @@ const scalars = (words) => [
 // 回傳 [{ slot, key, look, palette, now, title, sub, palettes }]：
 // - slot：配色那一組欄位的名稱（palette.<slot>）："now" 是現在的樣子，其餘是 a–f。現在的樣子剛好是準備好的其中一個時，就用它的那一格。
 // - palette：這個樣子預設的配色（現在的樣子就是現在的配色）；palettes：可以改選的幾個（都和這個樣子搭得起來）。
+//
+// shots（photos.js 的 readShots()）：客戶照片量到的樣子。有量到的話，前三個是「照你的照片配的」（slot 是 x、y、z，photo 是 true），
+// 後面接四個一般的；每個樣子的配色也都多了照片配的那幾種。沒有照片、沒有量到就和原本一樣是六個。
 const PALETTE_CHOICES = 6;
-export function lookChoices(source) {
+export const SLOTS = ["now", ..."xyzabcdef"];
+export function lookChoices(source, shots = new Map()) {
   const { template } = source;
   const own = shapeKey(template, source.look);
-  const ready = alternatives(template, `${template}｜${source.name}`, 6).map((entry, index) => ({ ...entry, slot: "abcdef"[index], key: shapeKey(template, entry.look) }));
+  const seed = `${template}｜${source.name}`;
+  const pictures = lookFacts(source, shots);
+  const mine = matched(template, seed, { photo: Boolean(source.photos.hero), items: source.items.list.length, pictures }).map((entry, index) => ({ ...entry, photo: true, slot: "xyz"[index], key: shapeKey(template, entry.look) }));
+  const taken = new Set(mine.map((entry) => entry.key));
+  const usual = alternatives(template, seed, 6).map((entry, index) => ({ ...entry, slot: "abcdef"[index], key: shapeKey(template, entry.look) }));
+  const ready = mine.length ? [...mine, ...usual.filter((entry) => !taken.has(entry.key)).slice(0, 4)] : usual;
+  // 照片配的顏色：現在的照片量到的；沒有的話（照片拿掉了），從現在的配色換深淺。
+  const codes = pictures?.codes.length ? pictures.codes : isPhotoPalette(source.palette) ? codesOf(source.palette) : [];
   const list = ready.some((entry) => entry.key === own) ? ready : [{ look: source.look, palette: source.palette, slot: "now", key: own }, ...ready];
   return list.map((entry) => {
     const now = entry.key === own;
     const palette = now ? source.palette : entry.palette;
     // 可以改選的配色：預設的那個，再加上幾個搭得起來的；淺色、深色、鮮豔的盡量都有。順序固定（跟著樣子算）。
+    const fromPhotos = codes.filter((id) => id !== palette && valid(template, entry.look, id));
     const rest = palettesFor(template, entry.look)
       .filter((id) => id !== palette)
       .sort((a, b) => hash(`${entry.key}${a}`) - hash(`${entry.key}${b}`));
-    const kinds = [...new Set(rest.map((id) => PALETTE_DATA[id].kind))];
+    const kinds = [...new Set(rest.map((id) => paletteKind(id)))];
     const spread = [];
-    for (let round = 0; spread.length < Math.min(rest.length, PALETTE_CHOICES - 1); round += 1) {
+    for (let round = 0; spread.length < Math.min(rest.length, (fromPhotos.length ? 3 : PALETTE_CHOICES - 1)); round += 1) {
       const kind = kinds[round % kinds.length];
-      const next = rest.find((id) => PALETTE_DATA[id].kind === kind && !spread.includes(id));
+      const next = rest.find((id) => paletteKind(id) === kind && !spread.includes(id));
       if (next) spread.push(next);
     }
     return {
@@ -99,9 +112,12 @@ export function lookChoices(source) {
       look: entry.look,
       palette,
       now,
+      photo: Boolean(entry.photo),
       title: `${AXES.hero[entry.look.hero].label}、${AXES.items[entry.look.items].label}`,
-      sub: [KIND_LABELS[PALETTE_DATA[palette].kind], AXES.type[entry.look.type].label, AXES.detail[entry.look.detail].label].join("・"),
-      palettes: [palette, ...spread],
+      sub: [KIND_LABELS[paletteKind(palette)], AXES.type[entry.look.type].label, AXES.detail[entry.look.detail].label].join("・"),
+      palettes: [palette, ...fromPhotos, ...spread],
+      // 現在的配色是照「之前的」照片配的：名稱要和照現在的照片配的分得開。
+      labels: Object.fromEntries([palette, ...fromPhotos, ...spread].map((id) => [id, isPhotoPalette(id) && !codes.includes(id) ? paletteLabel(id).replace("照你的照片配的顏色", "照之前的照片配的顏色") : paletteLabel(id)])),
     };
   });
 }
@@ -110,8 +126,8 @@ export function lookChoices(source) {
 const place = (slot, count) => String(Math.min(slot, count) + 1);
 
 // 內容 → 表單欄位（全部是字串）。空的格子也有欄位，順序預設見 place()。
-export function toFields(content) {
-  const choices = lookChoices(content);
+export function toFields(content, shots) {
+  const choices = lookChoices(content, shots);
   const fields = { look: choices.find((choice) => choice.now).key };
   for (const choice of choices) fields[`palette.${choice.slot}`] = choice.palette;
   for (const [name, , get] of scalars(WORDS[content.template])) fields[name] = get(content);
@@ -156,7 +172,7 @@ function arrange(rows) {
 // - errors：{ 欄位名稱: 說明 }。有任何一個就不存檔，請客戶改：太長（說出上限與現在幾個字）、少了一定要有的、一列只填一半。
 // - cleaned：有欄位夾了看不見的字元或控制字元，已經拿掉（照樣存，但要告訴客戶）。
 // - content：組好的內容，交給 saveDraft()（它會再過 normalize()）。照片只從 source（表單畫出來時的那份內容）拿。
-export function parseFields(form, source) {
+export function parseFields(form, source, shots) {
   const fields = {};
   const errors = {};
   let cleaned = false;
@@ -192,7 +208,7 @@ export function parseFields(form, source) {
 
   // 樣子：只能是表單上那幾個（現在的，加上準備好的六個），其他的值當作沒換。
   // 配色：看「選到的那個樣子」底下選了哪一個，而且要是那一組裡有的；不然用那個樣子預設的配色。
-  const choices = lookChoices(source);
+  const choices = lookChoices(source, shots);
   for (const choice of choices) {
     const picked = form.get(`palette.${choice.slot}`);
     fields[`palette.${choice.slot}`] = choice.palettes.includes(picked) ? picked : choice.palette;
@@ -277,8 +293,8 @@ export function parseFields(form, source) {
 // - 品項：照片跟著「第幾格」走，而重新畫的表單是照最新的內容配照片。所以最新的內容裡有品項放了照片、
 //   而且送來的品項名稱和最新的對不起來時，整區「品項」換成最新的內容（items: "reset"），
 //   不會把照片默默配到另一個品項上；沒有照片牽涉在內時留著客戶打的字，只提醒他那一區不一樣（items: "differ"）。
-export function carryOver(submitted, fresh) {
-  const latest = toFields(fresh);
+export function carryOver(submitted, fresh, shots) {
+  const latest = toFields(fresh, shots);
   const fields = { ...latest };
   for (const [name, value] of Object.entries(submitted)) if (!name.startsWith("missing.")) fields[name] = value;
   const names = (from) => range(L.items.rows).map((i) => (from[`items.${i}.remove`] === "1" ? "" : text(from[`items.${i}.name`] ?? "", 4000)));
@@ -356,7 +372,11 @@ export function describeChanges(before, after) {
         ...(shapeKey(before.template, before.look) === shapeKey(after.template, after.look)
           ? []
           : [`整個網站換一個樣子：從「${describe(before.look, before.palette)}」換成「${describe(after.look, after.palette)}」。版面、字體和照片的排法都會不一樣，內容不變`]),
-        ...(before.palette === after.palette ? [] : [`配色從「${PALETTES[before.palette]}」改成「${PALETTES[after.palette]}」`]),
+        ...(before.palette === after.palette ? [] : [
+              paletteLabel(before.palette) === paletteLabel(after.palette)
+                ? "配色換成照現在的照片重新配的顏色"
+                : `配色從「${paletteLabel(before.palette)}」改成「${paletteLabel(after.palette)}」`,
+            ]),
       ],
     },
     {

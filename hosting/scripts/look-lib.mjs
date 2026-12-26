@@ -22,7 +22,7 @@ export const { chromium } = require("playwright");
 const UPLOADS = join(tmpdir(), "zl-look-uploads");
 export const upload = (n) => `upload:${String(n).padStart(32, "0")}`;
 function ensureUploads() {
-  if (existsSync(join(UPLOADS, "8.jpg"))) return;
+  if (existsSync(join(UPLOADS, "8.jpg")) && existsSync(join(UPLOADS, "logo-any-mark.png"))) return;
   mkdirSync(UPLOADS, { recursive: true });
   execFileSync("python3", [
     "-c",
@@ -47,20 +47,40 @@ for n in range(1, 9):
         y = random.randint(0, h)
         d.line([(0, y), (w, y + random.randint(-200, 200))], fill=bg, width=random.randint(4, 18))
     im.save(f"{out}/{n}.jpg", quality=82)
+# Logo 的替身：每一種放法（src/seen.js 的 LOGO_LOOKS）一張。
+for look in ["dark-wide","dark-mark","light-wide","light-mark","solid-wide","solid-mark","any-wide","any-mark"]:
+    tone, shape = look.split("-")
+    w, h = (900, 260) if shape == "wide" else (400, 400)
+    ink = {"dark": (28, 74, 60, 255), "light": (252, 248, 238, 255), "solid": (255, 214, 70, 255), "any": (200, 60, 40, 255)}[tone]
+    im = Image.new("RGBA", (w, h), (30, 40, 100, 255) if tone == "solid" else (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([h * .1, h * .1, h * .9, h * .9], outline=ink, width=h // 9)
+    if shape == "wide":
+        for i in range(4): d.rectangle([h * 1.1 + i * 155, h * .25, h * 1.1 + i * 155 + 120, h * .75], fill=ink)
+    im.save(f"{out}/logo-{look}.png")
 `,
     UPLOADS,
   ]);
 }
 
+// 測試用的 Logo 代號 ↔ 檔案。
+const LOGO_NAMES = ["dark-wide", "dark-mark", "light-wide", "light-mark", "solid-wide", "solid-mark", "any-wide", "any-mark"];
+export const logoOf = (look) => `upload:${"e".repeat(31)}${LOGO_NAMES.indexOf(look)}`;
+
 // 把上限那麼長的字塞進去：中英混排，也有一整串不會斷的字。
 const long = (length) => [..."滿版測試Wide字MAX".repeat(20)].slice(0, length).join("");
 
 // 同一家店的四種內容：完整（生成時的樣子）、沒有照片、只有一點點、每一欄都塞到上限。
-export function variantsOf(base, look, palette) {
+// logo（選填）：Logo 的放法（LOGO_LOOKS 其中一個），四種內容都放上 Logo，封面換成上傳的照片。
+export function variantsOf(base, look, palette, logo = "") {
   const { template } = base;
   const stock = template === "portfolio" ? { hero: "", story: "", gallery: [1, 2, 3, 4].map(upload) } : { hero: `stock:${template}-1`, story: `stock:${template}-2`, gallery: [] };
   const head = (block) => ({ eyebrow: long(LIMITS[block].eyebrow), title: long(LIMITS[block].title), lead: long(LIMITS[block].lead) });
-  const wear = (content) => normalize({ ...content, look, palette });
+  const wear = (content) => {
+    const photos = { ...content.photos };
+    if (logo) Object.assign(photos, { logo: logoOf(logo), logoLook: logo, ...(photos.hero ? { hero: upload(1), focus: { [upload(1).slice(7)]: "tr" } } : {}) });
+    return normalize({ ...content, photos, look, palette });
+  };
   return {
     full: wear({ ...base, photos: stock }),
     nophoto: wear({ ...base, photos: { hero: "", story: "", gallery: [] } }),
@@ -104,6 +124,8 @@ export async function serve() {
     if (stock) return send(200, "image/jpeg", readFileSync(join(here, "../public/_z/stock", `${stock[1]}.jpg`)), { "cache-control": "max-age=3600" });
     const photo = /^\/_z\/photo\/0{31}([1-8])$/.exec(pathname);
     if (photo) return send(200, "image/jpeg", readFileSync(join(UPLOADS, `${photo[1]}.jpg`)), { "cache-control": "max-age=3600" });
+    const mark = /^\/_z\/photo\/e{31}([0-7])$/.exec(pathname);
+    if (mark) return send(200, "image/png", readFileSync(join(UPLOADS, `logo-${LOGO_NAMES[Number(mark[1])]}.png`)), { "cache-control": "max-age=3600" });
     if (pathname === "/_z/icon.svg") return send(200, "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"/>`);
     return send(404, "text/plain", "not found");
   });

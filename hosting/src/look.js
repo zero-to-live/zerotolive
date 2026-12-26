@@ -1,4 +1,4 @@
-import { KIND_LABELS, PALETTE_IDS, PALETTES } from "./palettes.js";
+import { isFlooded, isPhotoPalette, KIND_LABELS, PALETTE_IDS, paletteKind, paletteOf } from "./palettes.js";
 
 // 網站的「樣子」（look）：不是一整套寫死的風格，而是十一個各自獨立的選項（軸）加上一個配色，
 // 照「搭配規則」組起來。這個檔案只有資料與挑選的邏輯；每個選項的版面在 src/site/*.js，顏色在 src/palettes.js。
@@ -122,9 +122,8 @@ export const SECTIONS = ["features", "items", "gallery", "story", "contact"];
 // 幾組常用的名單（規則裡用）。
 const CLASSICAL = ["mincho", "kai", "brush"];
 const SERIF = [...CLASSICAL, "song", "edit"];
-const FULL_SAT = ["blueprint", "cobalt", "mango"];
 
-// 搭配規則。when：這些軸都符合（template 是版型、kind 是配色的種類 light／dark／sat、palette 是配色）；
+// 搭配規則。when：這些軸都符合（template 是版型、kind 是配色的種類 light／dark／sat、flooded 是「整頁的底都是鮮豔的顏色」、palette 是配色）；
 // only：那一軸只能是這些；never：那一軸不可以是這些。why 會出現在文件與測試的訊息裡。
 export const RULES = [
   { why: "直排的大標題要用有筆畫粗細的古典字體才站得住", when: { hero: ["vertical"] }, only: { type: CLASSICAL } },
@@ -150,7 +149,7 @@ export const RULES = [
   { why: "色塊拼貼靠顏色分塊，細線撐不起來", when: { items: ["tiles"] }, only: { detail: ["soft", "sticker", "block", "tape"] } },
   { why: "警示黃與藍圖是工程的顏色，不適合賣吃的", when: { template: ["food"] }, never: { palette: ["signal", "blueprint"] } },
   { why: "粉色系不適合工程類的表單", when: { hero: ["sheet"] }, never: { palette: ["sakura", "lilac"] } },
-  { why: "整頁都是鮮豔的底時，不配直排與印章這種古典的語彙", when: { palette: FULL_SAT }, never: { hero: ["vertical"], detail: ["seal"] } },
+  { why: "整頁都是鮮豔的底時，不配直排與印章這種古典的語彙", when: { flooded: ["yes"] }, never: { hero: ["vertical"], detail: ["seal"] } },
   { why: "古典明體配鮮豔的顏色不搭", when: { kind: ["sat"] }, never: { type: ["mincho", "kai", "brush"] } },
   { why: "直排的區塊配粗框會擠", when: { detail: ["block", "sticker"] }, never: { items: ["plaques"], features: ["columns"], story: ["side"] } },
   { why: "同一頁不要兩區都是一樣的卡片", when: { items: ["cards"] }, never: { features: ["cells"], contact: ["card"] } },
@@ -159,7 +158,9 @@ export const RULES = [
   { why: "同一頁不要兩區都是表格", when: { items: ["sheet"] }, never: { features: ["cells"] } },
 ];
 
-const kindOf = (palette) => PALETTES[palette]?.kind;
+const kindOf = paletteKind;
+// 配色 → 規則用得到的事實。從照片配的配色（src/palettes.js 的照片代號）也有這兩個，所以一樣要合規。
+const paletteFacts = (palette) => (palette === undefined ? {} : { palette, kind: kindOf(palette), flooded: isFlooded(palette) ? "yes" : "no" });
 // 規則用到的值：十一個軸加上 template、palette、kind。還沒決定的軸是 undefined，用到它的規則先不算。
 function broken(facts) {
   for (const rule of RULES) {
@@ -176,7 +177,7 @@ function broken(facts) {
   }
   return null;
 }
-const factsOf = (template, look, palette) => ({ ...look, template, palette, kind: palette === undefined ? undefined : kindOf(palette) });
+const factsOf = (template, look, palette) => ({ ...look, template, ...paletteFacts(palette) });
 
 export const optionsOf = (template, axis) => Object.keys(AXES[axis]).filter((id) => AXES[axis][id].for.includes(template));
 export const paletteOptions = () => PALETTE_IDS;
@@ -185,7 +186,7 @@ export const paletteOptions = () => PALETTE_IDS;
 export function problem(template, look, palette) {
   if (!ALL.includes(template) || !look || typeof look !== "object") return "不認得的版型或樣子";
   for (const axis of AXIS_IDS) if (typeof look[axis] !== "string" || !optionsOf(template, axis).includes(look[axis])) return `不認得的選項：${axis}`;
-  if (typeof palette !== "string" || !Object.hasOwn(PALETTES, palette)) return "不認得的配色";
+  if (!paletteOf(palette)) return "不認得的配色";
   return broken(factsOf(template, look, palette))?.why ?? null;
 }
 export const valid = (template, look, palette) => problem(template, look, palette) === null;
@@ -195,18 +196,21 @@ const SOLVE_ORDER = ["hero", "palette", "type", "detail", "photo", "items", "fea
 
 // 照每一軸的「想要的順序」（prefs[axis] 是候選名單，最想要的在前面）找出第一個合規的完整組合。一定找得到：
 // 找不到（不應該發生，測試會擋）就回傳 null。
-function solve(template, prefs) {
+function solve(template, prefs, sequence = SOLVE_ORDER) {
   const chosen = { template };
   const step = (index) => {
-    if (index === SOLVE_ORDER.length) return true;
-    const axis = SOLVE_ORDER[index];
+    if (index === sequence.length) return true;
+    const axis = sequence[index];
     for (const value of prefs[axis]) {
       chosen[axis] = value;
-      if (axis === "palette") chosen.kind = kindOf(value);
+      if (axis === "palette") Object.assign(chosen, paletteFacts(value));
       if (!broken(chosen) && step(index + 1)) return true;
     }
     delete chosen[axis];
-    if (axis === "palette") delete chosen.kind;
+    if (axis === "palette") {
+      delete chosen.kind;
+      delete chosen.flooded;
+    }
     return false;
   };
   if (!step(0)) return null;
@@ -275,7 +279,7 @@ export function settle(template, input) {
     const wanted = typeof given[axis] === "string" && options.includes(given[axis]) ? given[axis] : base.look[axis];
     prefs[axis] = [wanted, ...options.filter((id) => id !== wanted)];
   }
-  const wanted = typeof raw.palette === "string" && Object.hasOwn(PALETTES, raw.palette) ? raw.palette : base.palette;
+  const wanted = paletteOf(raw.palette) ? raw.palette : base.palette;
   // 配色要換的時候，先找同一種（淺色／深色／鮮豔）的。
   prefs.palette = [wanted, ...PALETTE_IDS.filter((id) => id !== wanted && kindOf(id) === kindOf(wanted)), ...PALETTE_IDS.filter((id) => kindOf(id) !== kindOf(wanted))];
   return solve(template, prefs) ?? base;
@@ -295,10 +299,12 @@ export const CUES = [
 
 // 依客戶自己寫的字挑一個合規的樣子。同一段話每次結果相同；很像的兩段話（都只寫「咖啡店」）也會不一樣。
 // facts：這份內容有什麼（photo：封面有沒有照片；items：品項有幾個），需要它的選項在不夠的時候排到最後。
+// facts.pictures：客戶自己的照片是什麼樣子（src/seen.js 的 lookFacts()），給了就換一種挑法，見 composeWith()。
 export function compose(template, seedText, facts = {}) {
   if (!ALL.includes(template)) template = "service";
   const words = String(seedText ?? "");
   const hits = CUES.filter((cue) => cue.match.test(words));
+  if (facts.pictures) return composeWith(template, words, hits, facts);
   const meets = (needs = {}) => !(needs.photo && facts.photo === false) && !(needs.items && Number.isInteger(facts.items) && facts.items < needs.items);
   const prefs = {};
   for (const axis of AXIS_IDS) {
@@ -313,6 +319,59 @@ export function compose(template, seedText, facts = {}) {
   const kinds = [...new Set(hits.flatMap((cue) => cue.kind ?? []))];
   prefs.palette = hash(`聽配色｜${words}`) % 10 < 7 && kinds.length ? [...palettes.filter((id) => kinds.includes(kindOf(id))), ...palettes.filter((id) => !kinds.includes(kindOf(id)))] : palettes;
   return solve(template, prefs) ?? defaultLook(template);
+}
+
+// 有客戶自己的照片時怎麼挑：每個選項算一個分數，再照分數排。
+// - 照片的偏好（cues，權重 1.5–3）比話裡的提示字（1.5）重；再加上 0–2.5 的固定數字（跟著「照片＋話」走），
+//   所以照片相近的兩家店還是會不一樣，照片完全不同的一定不一樣。
+// - never（解析度不夠、畫面太滿……）直接拿掉，不管分數。真的找不到合規的組合才放寬。
+// - 配色：照片算出來的那一個；整組搭不起來才換同一組顏色的另一種深淺。沒有量到顏色就照原本的方式挑固定的配色。
+const WORD_WEIGHT = 1.5;
+function composeWith(template, words, hits, facts) {
+  const { pictures } = facts;
+  const seed = `${pictures.seed}｜${words}`;
+  const jitter = (axis, id) => ((hash(`${axis}｜${id}｜${seed}`) % 1000) / 1000) * 2.5;
+  const lacks = (needs = {}) => (needs.photo && facts.photo === false) || (needs.items && Number.isInteger(facts.items) && facts.items < needs.items);
+  const cues = [...pictures.cues, ...hits.map((cue) => ({ ...cue, weight: WORD_WEIGHT }))];
+  const prefs = {};
+  for (const axis of AXIS_IDS) {
+    const score = (id) => jitter(axis, id) + cues.reduce((sum, cue) => sum + (cue[axis]?.includes(id) ? cue.weight : 0), 0) - (lacks(AXES[axis][id].needs) ? 100 : 0);
+    prefs[axis] = optionsOf(template, axis)
+      .map((id) => [id, score(id)])
+      .sort((a, b) => b[1] - a[1])
+      .map(([id]) => id);
+  }
+  if (pictures.code) prefs.palette = [pictures.code];
+  else {
+    const kinds = hits.flatMap((cue) => cue.kind ?? []);
+    const rank = (id) => (kinds.length && !kinds.includes(kindOf(id)) ? 1 : 0);
+    prefs.palette = shuffled(PALETTE_IDS, `配色｜${seed}`).sort((a, b) => rank(a) - rank(b));
+  }
+  const strict = Object.fromEntries(Object.entries(prefs).map(([axis, list]) => [axis, list.filter((id) => !pictures.never[axis]?.includes(id))]));
+  // 先定配色再定第一個畫面：顏色是照著照片來的，排法要遷就它。
+  const order = ["palette", ...SOLVE_ORDER.filter((axis) => axis !== "palette")];
+  return (
+    solve(template, strict, order) ??
+    solve(template, { ...strict, palette: [...pictures.codes, ...PALETTE_IDS] }, order) ??
+    solve(template, { ...prefs, palette: [...pictures.codes, ...PALETTE_IDS] }, order) ??
+    defaultLook(template)
+  );
+}
+
+// 「照你的照片配的樣子」：同一組照片，替這個網站準備幾個彼此不同的樣子（修改表單用）。第一個和生成時挑的一樣的方式。
+// 量得到顏色才有；深淺也換著給：先給最像照片的那一種，再給另外兩種。
+export function matched(template, seedText, facts, count = 3) {
+  const { pictures } = facts;
+  if (!pictures?.code) return [];
+  const out = [];
+  for (let round = 0; out.length < count && round < 12; round += 1) {
+    const code = pictures.codes[out.length % pictures.codes.length];
+    const candidate = compose(template, round ? `${seedText}｜照片${round}` : seedText, { ...facts, pictures: { ...pictures, code } });
+    if (!out.some((other) => other.look.hero === candidate.look.hero || distance(other, candidate) < 0.35) || round > 8) {
+      if (!out.some((other) => shapeKey(template, other.look) === shapeKey(template, candidate.look))) out.push(candidate);
+    }
+  }
+  return out;
 }
 
 // 兩個樣子差多少（0 一樣，1 每一軸都不同）。第一個畫面、字體、配色、品項最顯眼，所以比較重。
@@ -363,10 +422,10 @@ export const describe = (look, palette) => [KIND_LABELS[kindOf(palette)], AXES.h
 // 不含配色的代號（修改表單的欄位值用）。
 export const shapeKey = (template, look) => [template, ...AXIS_IDS.map((axis) => look[axis])].join(".");
 
-// 樣子的代號：用在樣式的網址。只有小寫英文與點，一定可以解回來。
+// 樣子的代號：用在樣式的網址。只有小寫英文與點（配色是從照片配的時候，最後一段多了數字與連字號），一定可以解回來。
 export const lookKey = (template, look, palette) => [template, ...AXIS_IDS.map((axis) => look[axis]), palette].join(".");
 export function parseKey(key) {
-  if (typeof key !== "string" || key.length > 200 || !/^[a-z]+(?:\.[a-z]+)+$/.test(key)) return null;
+  if (typeof key !== "string" || key.length > 200 || !/^[a-z]+(?:\.[a-z]+)+(?:\.[a-z0-9-]+)?$/.test(key)) return null;
   const parts = key.split(".");
   if (parts.length !== AXIS_IDS.length + 2) return null;
   const [template, ...rest] = parts;
@@ -376,6 +435,8 @@ export function parseKey(key) {
 }
 
 // 這個樣子可以配哪些配色（修改表單與 AI 用）。
+// 只列固定的那些；照片配的由呼叫的人自己加（isPhotoPalette，一樣用 valid() 檢查）。
+export { isPhotoPalette };
 export const palettesFor = (template, look) => PALETTE_IDS.filter((palette) => valid(template, look, palette));
 
 // 每個版型有幾種合規的組合（文件與測試用；要跑一下子，不要在處理請求時呼叫）。
@@ -392,11 +453,12 @@ export function countValid(template) {
     const axis = bound[index];
     for (const value of axis === "palette" ? PALETTE_IDS : optionsOf(template, axis)) {
       chosen[axis] = value;
-      if (axis === "palette") chosen.kind = kindOf(value);
+      if (axis === "palette") Object.assign(chosen, paletteFacts(value));
       if (!broken(chosen)) step(index + 1);
     }
     delete chosen[axis];
     delete chosen.kind;
+    delete chosen.flooded;
   };
   step(0);
   return total * free.reduce((product, axis) => product * optionsOf(template, axis).length, 1);
