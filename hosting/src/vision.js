@@ -1,4 +1,5 @@
 import { hasOpenAI, openaiCost, runOpenAI } from "./openai.js";
+import { recordUsage } from "./usage.js";
 import { classifyError, estimateNeurons, extractOutput, MODELS, parseObject } from "./ai.js";
 
 // 看圖的 AI：認出「量顏色」認不出來的事（這是店面還是菜單、像哪一行、照片裡有可頌……）。
@@ -113,11 +114,18 @@ async function readOne(env, model, small) {
       works = at;
       const usage = result?.usage;
       const vision = readVision(parseObject(extractOutput(result)));
-      return { vision, reason: vision ? "" : "invalid", tokens: [Number(usage?.prompt_tokens) || PROMPT_TOKENS + IMAGE_TOKENS, Number(usage?.completion_tokens) || 70] };
+      const tokens = [Number(usage?.prompt_tokens) || PROMPT_TOKENS + IMAGE_TOKENS, Number(usage?.completion_tokens) || 70];
+      await recordUsage(env, { kind: "picture", provider: "cloudflare", outcome: vision ? "ok" : "invalid", neurons: estimateNeurons(model, ...tokens) ?? 0 });
+      if (vision || !hasOpenAI(env)) return { vision, reason: vision ? "" : "invalid", tokens };
+      reason = "invalid";
+      break;
     } catch (error) {
       reason = classifyError(error);
       // 只有「格式不收」這一類的錯誤才換另一種寫法再試；額度用完、太忙、模型不能用都直接放棄。
-      if (reason !== "error") break;
+      if (reason !== "error" || at !== first) {
+        await recordUsage(env, { kind: "picture", provider: "cloudflare", outcome: reason });
+        break;
+      }
     }
   }
   // Cloudflare 沒看成，有設定 OpenAI 就請它看一次。
@@ -125,9 +133,12 @@ async function readOne(env, model, small) {
     try {
       const result = await runOpenAI(env, shapes[0], AbortSignal.timeout(TIMEOUT_MS));
       const vision = readVision(parseObject(extractOutput(result)));
-      return { vision, reason: vision ? "" : "invalid", tokens: [0, 0], usd: openaiCost(env, result?.usage) };
+      const usd = openaiCost(env, result?.usage);
+      await recordUsage(env, { kind: "picture", provider: "openai", outcome: vision ? "ok" : "invalid", usd });
+      return { vision, reason: vision ? "" : "invalid", tokens: [0, 0], usd };
     } catch (error) {
       reason = classifyError(error);
+      await recordUsage(env, { kind: "picture", provider: "openai", outcome: error?.over ? "over" : reason });
     }
   }
   return { vision: null, reason, tokens: [0, 0] };

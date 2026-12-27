@@ -22,6 +22,7 @@ import {
 } from "../src/ai.js";
 import { normalize, palettesOf, TEMPLATES } from "../src/content.js";
 import { fallback, generate, INFO_MAX, leadingName, plainName, RULES, samples } from "../src/generate.js";
+import { fakeDB } from "./fake-d1.js";
 import { abusive } from "../src/abuse.js";
 import { contactLike, echoes, makeSource, simplifiedChars, violations } from "../src/grounding.js";
 import { ICONS } from "../src/icons.js";
@@ -783,6 +784,7 @@ describe("真的 AI 跑過之後補的規則（2026-12-27）", () => {
 
   it("備用的 OpenAI：Cloudflare 額度用完或亂回才問，只問一次；沒有金鑰就不連；錯誤裡沒有金鑰", async () => {
     const KEY = "test-key-not-real";
+    const DB = fakeDB();
     const real = globalThis.fetch;
     const asked = [];
     let status = 200;
@@ -794,18 +796,18 @@ describe("真的 AI 跑過之後補的規則（2026-12-27）", () => {
       for (const reply of [quota(), chat("不是 JSON"), new Error("boom")]) {
         asked.length = 0;
         const AI = fakeAI(reply);
-        const result = await generate({ AI, OPENAI_API_KEY: KEY }, { prompt: PROMPT });
+        const result = await generate({ AI, DB, OPENAI_API_KEY: KEY }, { prompt: PROMPT });
         assert.deepEqual([result.source, AI.calls.length, asked.length], ["ai", 1, 1]);
         assert.equal(asked[0].url, "https://api.openai.com/v1/chat/completions");
         assert.deepEqual([asked[0].body.model, asked[0].body.store, asked[0].body.response_format.json_schema.strict], ["gpt-6-luna", false, false]);
         assert.ok(result.ai.usd > 0 && !JSON.stringify(result).includes(KEY));
       }
       asked.length = 0;
-      await generate({ AI: fakeAI(chat(good())), OPENAI_API_KEY: KEY }, { prompt: PROMPT });
+      await generate({ AI: fakeAI(chat(good())), DB, OPENAI_API_KEY: KEY }, { prompt: PROMPT });
       await generate({ AI: fakeAI(quota()) }, { prompt: PROMPT });
       assert.equal(asked.length, 0);
       status = 401;
-      const failed = await generate({ AI: fakeAI(quota()), OPENAI_API_KEY: KEY }, { prompt: PROMPT });
+      const failed = await generate({ AI: fakeAI(quota()), DB, OPENAI_API_KEY: KEY }, { prompt: PROMPT });
       assert.equal(failed.source, "fallback");
       assert.ok(!JSON.stringify(failed).includes(KEY));
     } finally {

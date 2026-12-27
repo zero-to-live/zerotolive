@@ -249,7 +249,8 @@
   - 認出來的東西（「可頌」）算是客戶給的，文案可以提；行業只用來挑版型。顏色一律用量的，不問 AI。失敗、額度用完：照片與量到的顏色照用。
   - 模型 `@cf/google/gemma-4-26b-a4b-it`（可以用 `AI_VISION_MODEL` 換）。2026-12-27 用真的帳號試過 8 張：每張約 7 neurons，行業都認對。圖片放在 `image_url` 就收；另一種寫法留著當備用。
 - 評測：`node scripts/eval-ai.mjs --dry` 現在就能跑（假的模型，不連網路；假的模型故意寫得很糟，報告裡有幾列不及格是正常的）。跑真的模型要 `CLOUDFLARE_ACCOUNT_ID` 與 `CLOUDFLARE_API_TOKEN` 兩個環境變數，步驟寫在那個檔案開頭；token 不要寫進任何檔案。
-- **備用的 AI**（`src/openai.js`）：設定了 `OPENAI_API_KEY`（只能用 `npx wrangler secret put` 由使用者自己輸入，不寫進檔案、不印出來）才有。Cloudflare 額度用完、太忙、出錯或寫得不能用時，改問 OpenAI 一次（`gpt-6-luna`，可用 `OPENAI_MODEL` 換）；它的輸出走一樣的檢查。照用量付費：上線前要先有每日上限與防濫用，並在 OpenAI 後台設花費上限。
+- **備用的 AI**（`src/openai.js`）：設定了 `OPENAI_API_KEY`（只能用 `npx wrangler secret put` 由使用者自己輸入，不寫進檔案、不印出來）才有。Cloudflare 額度用完、太忙、出錯或寫得不能用時，改問 OpenAI 一次（`gpt-6-luna`，可用 `OPENAI_MODEL` 換）；它的輸出走一樣的檢查。照用量付費，所以送出前一定先在 `ai_budget` 保留金額（`src/usage.js` 的 `reserve()`，同一句 SQL 檢查），超過 `OPENAI_DAILY_USD`（預設 0.5 美元一天）就不送。OpenAI 後台也要設花費上限。
+- **站長的紀錄頁** `GET /admin/ai`（`src/admin.js`）：每天兩家各用幾次、沒成功的原因、GPT 花多少。`ADMIN_KEY`（secret，至少 20 個字，站長自己設）沒設定時是 404。只有數字，沒有客戶的內容；登入的次數上限和其他防濫用一起在上線前做。
 - 打開的步驟（每一步都要先問使用者：要登入 Cloudflare，而且會用到額度）：
   1. `npx wrangler login`，建一個只有 Workers AI 權限的 token，跑 `node scripts/eval-ai.mjs`，看報告。
   2. 2026-12-27 用真的帳號跑過：JSON mode、關閉思考、用量回報都可以用；42 種介紹平均每個網站約 26 neurons，多半 2–10 秒，偶爾要改問備用模型（約 30 秒）。額度用完時的錯誤還沒遇過。

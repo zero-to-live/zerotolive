@@ -1,4 +1,5 @@
 import { ABUSE_MESSAGE, abusive } from "./abuse.js";
+import { ADMIN_PATH, handleAdmin, hasAdmin, STYLE_ADMIN } from "./admin.js";
 import { CREATE_JS } from "./browser.js";
 import { readCreate, readShots as readFiles } from "./create.js";
 import { readState } from "./drafts.js";
@@ -92,7 +93,7 @@ export default {
     const { pathname } = url;
     const method = request.method === "HEAD" ? "GET" : request.method;
 
-    if (pathname === "/_z/style.css") return css(STYLE + STYLE_EXTRA + STYLE_TODO + pages.STYLE_PHOTO + STYLE_EDIT);
+    if (pathname === "/_z/style.css") return css(STYLE + STYLE_EXTRA + STYLE_TODO + pages.STYLE_PHOTO + STYLE_EDIT + STYLE_ADMIN);
     // 客戶網站的樣式：/_z/site-<樣子的代號>.<雜湊>.css，只靠網址就算得出來（src/site-css.js）。不合規的代號是 404。
     if (pathname.startsWith("/_z/site-")) {
       const sheet = siteCssFor(pathname);
@@ -122,6 +123,9 @@ export default {
     if (pathname === "/") return method === "GET" ? pages.createPage({ ai: Boolean(env.AI), backup: hasOpenAI(env) }) : create(request, env);
     if (pathname === "/_z/upload.js" && method === "GET") return script(UPLOAD_JS);
     if (pathname === "/_z/create.js" && method === "GET") return script(CREATE_JS);
+
+    const admin = ADMIN_PATH.exec(pathname);
+    if (admin && hasAdmin(env)) return handleAdmin(request, env, { login: Boolean(admin[1]), method });
 
     const done = /^\/done\/([a-z0-9-]{1,40})(\/photo(\/remove)?)?$/.exec(pathname);
     const edit = done ? null : EDIT_PATH.exec(pathname);

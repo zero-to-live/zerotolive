@@ -3,6 +3,7 @@ import { deriveName, RULES } from "./generate.js";
 import { addressLike, contactLike, echoes, fold, grounded, hoursLike, literal, makeSource, sharesWords, squash, violations } from "./grounding.js";
 import { ICONS } from "./icons.js";
 import { PROMPT_MAX } from "./limits.js";
+import { recordUsage } from "./usage.js";
 import { hasOpenAI, openaiCost, openaiModel, runOpenAI } from "./openai.js";
 
 // 呼叫 Cloudflare Workers AI，把客戶的一兩句話寫成網站內容（generateWithAI），
@@ -218,6 +219,8 @@ export function estimateNeurons(modelId, inputTokens, outputTokens) {
 // quota：當天 10,000 neurons 用完（3036）。busy：暫時沒有容量（3040）或其他 429。
 // model：這個模型不能用（不存在、已下架、要付費方案）。
 export function classifyError(error) {
+  // 付費的備用到了每日上限：和額度用完一樣。
+  if (error?.over) return "quota";
   const message = String(error?.message ?? error ?? "");
   const code = Number(error?.code ?? error?.internalCode);
   const status = Number(error?.status ?? error?.statusCode ?? error?.httpCode);
@@ -306,6 +309,7 @@ async function ask(env, messages, { schema, maxTokens, accept }) {
     meta.attempts = attempt;
     meta.model = model.id;
     let next = null;
+    const note = { kind: "text", provider: model.openai ? "openai" : "cloudflare" };
     try {
       const result = await runOnce(env, model, messages, { schema: plan.schema, maxTokens });
       const output = extractOutput(result);
@@ -316,10 +320,13 @@ async function ask(env, messages, { schema, maxTokens, accept }) {
       meta.inputTokens += inputTokens;
       meta.outputTokens += outputTokens;
       meta.estimated ||= !reported;
-      meta.neurons += estimateNeurons(model.id, inputTokens, outputTokens) ?? 0;
-      if (model.openai) meta.usd += openaiCost(env, usage);
+      note.neurons = estimateNeurons(model.id, inputTokens, outputTokens) ?? 0;
+      note.usd = model.openai ? openaiCost(env, result?.usage) : 0;
+      meta.neurons += note.neurons;
+      meta.usd += note.usd;
       const parsed = parseObject(output);
       const value = parsed ? accept(parsed) : null;
+      await recordUsage(env, { ...note, outcome: value ? "ok" : "invalid" });
       if (value) {
         meta.ms = Date.now() - started;
         return { value, meta };
@@ -328,6 +335,7 @@ async function ask(env, messages, { schema, maxTokens, accept }) {
       next = { model: models.fallback, schema };
     } catch (error) {
       reason = classifyError(error);
+      await recordUsage(env, { ...note, outcome: error?.over ? "over" : reason });
       // 沒送成功的那一次，輸入的錢通常不會算；這裡不計。
       if (reason === "quota" && !models.fallback.openai) break;
       next = reason === "error" && !models.fallback.openai ? { model, schema: null } : { model: models.fallback, schema };
