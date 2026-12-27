@@ -38,12 +38,12 @@ ${shot}
 .y-side.has-photo .story-body{grid-template-columns:minmax(0,20rem) minmax(0,1fr)}
 .y-side.has-photo .story-body.has-quote{grid-template-columns:minmax(0,20rem) minmax(0,1fr) auto}
 .y-side .quote{writing-mode:vertical-rl;font-size:clamp(2rem,3.4vw,2.75rem);letter-spacing:.14em;line-height:1.5;white-space:nowrap;order:3}
-.y-side .photo{aspect-ratio:3/4;order:1}
+.y-side .photo{aspect-ratio:var(--ar,.75);order:1}
 .y-side .prose{order:2;line-height:2.15}
 .y-side:not(.has-photo) .story-body:not(.has-quote) .prose{font-size:1.1875rem;max-width:32em}
 @media (max-width:60rem){
 .y-side.has-photo .story-body,.y-side.has-photo .story-body.has-quote{grid-template-columns:minmax(0,1fr) auto}
-.y-side .photo{grid-column:1/-1;aspect-ratio:16/10;order:4}
+.y-side .photo{grid-column:1/-1;aspect-ratio:max(var(--ar,1.6),1);order:4}
 }
 @media (max-width:46rem){
 .y-side .story-body,.y-side .story-body.has-quote,.y-side.has-photo .story-body,.y-side.has-photo .story-body.has-quote{grid-template-columns:minmax(0,1fr);gap:2rem}
@@ -60,7 +60,7 @@ ${shot}
     css: `
 .y-photo .wrap{display:grid;gap:3rem 4.5rem;align-items:center}
 .y-photo.has-photo .wrap{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
-.y-photo .photo{aspect-ratio:4/5}
+.y-photo .photo{aspect-ratio:var(--ar,.8)}
 .y-photo .story-main{display:grid;gap:1.25rem;justify-items:start;min-width:0}
 .y-photo h2{font-family:var(--body);font-size:1rem;font-weight:var(--wb);letter-spacing:.3em;color:var(--mark);padding:0;border:0;text-decoration:none}
 .y-photo .quote{font-size:clamp(2.25rem,5vw,4rem);line-height:1.22}
@@ -68,7 +68,7 @@ ${shot}
 .y-photo:not(.has-photo) .story-main{max-width:48rem}
 @media (max-width:56rem){
 .y-photo.has-photo .wrap{grid-template-columns:minmax(0,1fr)}
-.y-photo .photo{aspect-ratio:16/10}
+.y-photo .photo{aspect-ratio:max(var(--ar,1.6),1)}
 }`,
   },
 
@@ -91,12 +91,13 @@ ${shot}
 .y-bleed.has-photo{grid-template-columns:minmax(1.5rem,1fr) minmax(0,33rem) minmax(0,36rem) minmax(0,1fr);column-gap:0}
 .y-bleed.has-photo .story-main{padding-right:clamp(2rem,5vw,5rem)}
 .y-bleed .photo{grid-column:3/5;min-height:34rem;height:100%;border-top-right-radius:0;border-bottom-right-radius:0}
+.y-bleed .photo[class*=" ar-"]{min-height:0;height:auto;aspect-ratio:max(var(--ar),1)}
 .y-bleed h2{font-size:clamp(1.75rem,3.6vw,2.75rem)}
 .y-bleed .quote{font-size:clamp(1.5rem,2.6vw,2.125rem);color:var(--mark);line-height:1.6}
 @media (max-width:56rem){
 .y-bleed,.y-bleed.has-photo{grid-template-columns:1.25rem minmax(0,1fr) 1.25rem;row-gap:2.5rem}
 .y-bleed.has-photo .story-main{padding-right:0}
-.y-bleed .photo{grid-column:2/4;min-height:0;height:auto;aspect-ratio:5/4}
+.y-bleed .photo{grid-column:2/4;min-height:0;height:auto;aspect-ratio:max(var(--ar,1.25),1)}
 }`,
   },
 
@@ -127,7 +128,7 @@ ${shot ? `<div class="snap">${shot}</div>` : ""}`,
 .y-letter .sign{justify-self:end;font-family:var(--disp);font-weight:var(--wd);letter-spacing:.14em;color:var(--muted)}
 .y-letter .sign::before{content:"— "}
 .y-letter .snap{width:100%;background:var(--bg-card);padding:.875rem .875rem 3rem;transform:rotate(-3deg);box-shadow:0 1.25rem 2rem -1.25rem rgba(0,0,0,.5);border:var(--edge)}
-.y-letter .snap .photo{aspect-ratio:1}
+.y-letter .snap .photo{aspect-ratio:clamp(.8,var(--ar,1),1.5)}
 @media (max-width:56rem){
 .y-letter.has-photo .wrap{grid-template-columns:minmax(0,1fr)}
 .y-letter .snap{max-width:20rem;justify-self:end;margin-top:-1rem}

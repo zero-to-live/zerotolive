@@ -44,7 +44,7 @@ ${body(item, itemShot(ctx, item, { width: 800, height: 600 }))}
 .i-plaques .plaque::before{content:"";position:absolute;top:.8rem;left:50%;width:.5rem;height:.5rem;margin-left:-.25rem;border-radius:50%;background:var(--line);box-shadow:inset 0 1px 1px rgba(0,0,0,.35)}
 .i-plaques .plaque.small{font-size:1.1875rem;letter-spacing:.1em;padding-inline:.9em}
 .i-plaques .item-body{display:grid;gap:.625rem;padding-top:.75rem;border-top:1px solid var(--line)}
-.i-plaques .photo{aspect-ratio:4/3}
+.i-plaques .photo{aspect-ratio:clamp(1,var(--ar,1.333),1.5)}
 .i-plaques .text{font-size:1.0625rem;line-height:2;color:var(--ink)}
 @media (max-width:60rem){.i-plaques .menu{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:46rem){
@@ -131,7 +131,7 @@ ${tags(item.tags)}
 .i-tiles .note{font-weight:var(--wb)}
 .i-tiles .text{color:var(--ink)}
 .i-tiles .tags li{color:var(--ink);border-color:currentColor;background:transparent}
-.i-tiles .photo{order:-2;aspect-ratio:4/3;border-radius:calc(var(--r) * .6);margin-bottom:.5rem}
+.i-tiles .photo{order:-2;aspect-ratio:clamp(1,var(--ar,1.333),1.5);border-radius:calc(var(--r) * .6);margin-bottom:.5rem}
 @media (max-width:60rem){.i-tiles .bento>li,.i-tiles .bento.count-5>li:nth-child(-n+2){grid-column:span 3}}
 @media (max-width:46rem){
 .i-tiles .bento>li,.i-tiles .bento.count-5>li:nth-child(-n+2),.i-tiles .bento.count-2>li,.i-tiles .bento.count-4>li{grid-column:span 6;min-height:0;padding:1.625rem 1.5rem}
@@ -162,7 +162,7 @@ ${photo}
 .i-rows .rows>li.has-photo{grid-template-columns:minmax(0,5fr) minmax(0,4fr) minmax(0,3fr)}
 .i-rows h3{font-size:clamp(1.625rem,3vw,2.25rem);line-height:1.35}
 .i-rows .item-body{display:grid;gap:.5rem;padding-top:.375rem}
-.i-rows .photo{aspect-ratio:4/3;border-radius:var(--r)}
+.i-rows .photo{aspect-ratio:clamp(1,var(--ar,1.333),1.5);border-radius:var(--r)}
 @media (max-width:56rem){
 .i-rows .rows>li,.i-rows .rows>li.has-photo{grid-template-columns:minmax(0,1fr);gap:.25rem;padding:1.75rem 0}
 .i-rows .photo{max-width:24rem;margin-top:1rem}
@@ -203,7 +203,7 @@ ${photo}
 .i-sheet h3{font-size:1.5rem;line-height:1.35;padding-top:.125rem}
 .i-sheet .item-body{display:grid;gap:.375rem;padding-top:.25rem}
 .i-sheet .note{font-weight:var(--wb)}
-.i-sheet .photo{aspect-ratio:4/3}
+.i-sheet .photo{aspect-ratio:clamp(1,var(--ar,1.333),1.5)}
 @media (max-width:60rem){
 .i-sheet .rows>li,.i-sheet .rows>li.has-photo{grid-template-columns:3rem minmax(0,1fr)}
 .i-sheet .item-body,.i-sheet .photo{grid-column:2}
@@ -241,7 +241,7 @@ ${photo}
 .i-bigtype .list>li.has-photo h3{font-size:min(calc(5rem * var(--big)),calc((min(100vw,72rem) - 3rem) * .42 / var(--u) * var(--fit)))}
 .i-bigtype h3{font-size:min(calc(5rem * var(--big)),calc((min(100vw,72rem) - 3rem) * .5 / var(--u) * var(--fit)));line-height:1.12;white-space:nowrap}
 .i-bigtype .item-body{display:grid;gap:.375rem;padding-bottom:.5rem}
-.i-bigtype .photo{aspect-ratio:4/3;border-radius:var(--r)}
+.i-bigtype .photo{aspect-ratio:clamp(1,var(--ar,1.333),1.5);border-radius:var(--r)}
 @media (max-width:56rem){
 .i-bigtype .list>li,.i-bigtype .list>li.has-photo{grid-template-columns:minmax(0,1fr);align-items:start}
 .i-bigtype h3{font-size:min(3.75rem,calc((100vw - 2.5rem) / var(--u) * var(--fit)))}
@@ -280,7 +280,7 @@ ${tags(item.tags)}
 .i-cards .deck.count-2>li:nth-child(2n),.i-cards .deck.count-4>li:nth-child(2n){margin-top:2rem}
 .i-cards .card-main{display:grid;gap:.375rem;padding:1.375rem 1.5rem 1.5rem}
 .i-cards h3{font-size:1.5rem;line-height:1.35;padding-bottom:.5rem;border-bottom:1px solid var(--line);margin-bottom:.25rem}
-.i-cards .photo{aspect-ratio:4/3}
+.i-cards .photo{aspect-ratio:clamp(1,var(--ar,1.333),1.5)}
 @media (max-width:60rem){.i-cards .deck{grid-template-columns:repeat(2,minmax(0,1fr))}.i-cards .deck>li:nth-child(n){margin-top:0}.i-cards .deck>li:nth-child(2n){margin-top:2rem}}
 @media (max-width:46rem){.i-cards .deck,.i-cards .deck.count-2,.i-cards .deck.count-4{grid-template-columns:minmax(0,1fr);gap:1.25rem}.i-cards .deck>li:nth-child(n),.i-cards .deck.count-2>li:nth-child(n),.i-cards .deck.count-4>li:nth-child(n){margin-top:0}}`,
   },

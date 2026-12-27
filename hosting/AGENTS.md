@@ -52,7 +52,7 @@
   - 其餘一律拒絕：兩個都沒有、`Origin: null`、`none`、`same-site`（客戶的子網域）、`cross-site`。
 - 所以後台自己的表單頁與完成頁送 `Referrer-Policy: same-origin`（`no-referrer` 會讓瀏覽器送出 `Origin: null`，表單會被自己擋掉）。客戶的網站與「找不到」的頁面維持 `no-referrer`。
 - `readForm()` 只收 `application/x-www-form-urlencoded`，而且一定要有 `Content-Length`：整數、不超過 `BODY_MAX`（16 KB）；只有修改網站的表單（`POST /edit/<名稱>`）欄位多，上限是 `EDIT_BODY_MAX`（64 KB）。分段上傳（chunked）或沒寫長度的不收。讀的時候自己再數一次，超過就中斷。不合的一律 400。
-- 收 `multipart/form-data` 的只有兩個：`POST /`（`src/create.js` 的 `readCreate()`，上限 `CREATE_BODY_MAX`，約 5.3 MB；也照收一般表單）與上傳一張照片 `POST /done/<名稱>/photo`（`src/photos.js` 的 `receivePhoto()`，上限 `PHOTO_BODY_MAX`）。一樣先過 `sameOrigin()`，一樣要有 `Content-Length`、自己再數一次（`readBytes()`）；上傳一張的那個先確認是建立者才讀內容；內容在上限以內才交給內建的解析器。其他網址不要收 multipart。
+- 收 `multipart/form-data` 的只有兩個：`POST /`（`src/create.js` 的 `readCreate()`，上限 `CREATE_BODY_MAX`，約 3.2 MB；也照收一般表單）與上傳一張照片 `POST /done/<名稱>/photo`（`src/photos.js` 的 `receivePhoto()`，上限 `PHOTO_BODY_MAX`）。一樣先過 `sameOrigin()`，一樣要有 `Content-Length`、自己再數一次（`readBytes()`）；上傳一張的那個先確認是建立者才讀內容；內容在上限以內才交給內建的解析器。其他網址不要收 multipart。
 - 拿掉照片（`receiveRemoval()`）是一般的表單，走 `readForm()`，一樣先過 `sameOrigin()`、先確認是建立者才讀內容。
 - 本機注意：`wrangler dev` 前面的代理會改寫標頭裡的網址，`https://` 或帶 `:80` 的 `Origin` 在本機會被當成一樣。這只發生在本機，規則用 `sameOrigin()` 的單元測試確認。
 
@@ -127,7 +127,9 @@
 7. **說明**（`explain()`、`pages.js` 的 `readBox()`）：完成頁告訴建立者讀到什麼、所以怎麼做。只說真的量到、而且現在的網站真的這樣做的；配色不是照這些照片來的就不說「所以」，改給一條去「換一個樣子」的連結。後來才放的照片不會自己換掉樣子。
 8. **修改表單**（`lookChoices(source, shots)`）：量得到顏色時，前三個是「照你的照片配的」，後面接四個一般的；每個樣子的配色也多了照片配的那幾種。
 
-- 上限（`src/limits.js`）：瀏覽器先縮到長邊 `CREATE_PHOTO_SIDE`（1600）、一張 `CREATE_PHOTO_BYTES`（約 0.4 MB）；伺服器收的時候一張 `PHOTO_MAX`、一次全部 `CREATE_BYTES`（4.5 MB）。
+- 上限（`src/limits.js`）：瀏覽器先縮到長邊 `CREATE_PHOTO_SIDE`（1600）、一張 `CREATE_PHOTO_BYTES`（約 0.4 MB）；伺服器收的時候一張 `PHOTO_MAX`、一次全部 `CREATE_BYTES`（2.4 MB：D1 把二進位資料展開後很吃記憶體，照片搬到 R2 才可以放寬）、表單欄位最多 `CREATE_PARTS_MAX` 個（拆表單之前先數）。寫進資料庫失敗回 503，客戶寫的字留著。
+- **框跟著照片的形狀開**：上傳的照片記下最接近的形狀（`photos.shape`，只能是 `src/seen.js` 的 `SHAPES`），畫成固定的 class `ar-<形狀>`（CSS 變數 `--ar`）。這裡放的常常是商品：相簿每一張至少要看得到八成，放不下的用 `.fit` 完整顯示；要裁很多的封面排法由 `lookFacts()` 的 `never` 擋掉。`photos.picked` 是「客戶沒指定封面、我們挑的」，換封面就清掉。
+- 「其他照片」可以分幾次選，會加在一起（最多 `MORE_MAX` 張），每張有 × 可以拿掉。
 - 真的瀏覽器量得對不對（含 EXIF 轉向、透明的 Logo、沒有腳本）：`NODE_PATH=<有 playwright 的 node_modules> node scripts/photo-browser-test.mjs`。改 `src/browser.js` 之後要跑，`npm test` 不會跑它。
 - 照片配出來的樣子也要過把關的腳本：`scripts/look-gate.mjs --photos 200`。
 
@@ -228,7 +230,7 @@
 
 ## AI（還沒打開）
 
-`src/ai.js` 只有在 `AI` 綁定存在時才會被用到。**還沒有在真的帳號上跑過**，程式裡標「待實測」的地方要在登入後確認。
+`src/ai.js` 只有在 `AI` 綁定存在時才會被用到。2026-12-27 用真的帳號跑過評測，還沒有在上線的 Worker 裡跑過。
 
 - 模型：主要 `@cf/zai-org/glm-4.7-flash`，備用 `@cf/google/gemma-4-26b-a4b-it`（`MODELS`；可以用環境變數 `AI_MODEL`、`AI_FALLBACK_MODEL` 換）。一次生成最多呼叫兩次，額度用完就不重試。
 - 模型的輸出一律當成不可信的資料：先限制大小（`RAW_MAX`）、解析、`normalize()`，再經過 `applyGuards()`。原則是寧可多刪，檢查不過的欄位只會被清空或拿掉。
@@ -238,17 +240,19 @@
   - 品項名稱至少要有連續兩個字是客戶寫過的（`sharesWords()`）；資訊列的值要是客戶的原文（`literal()`）。
   - 看起來像聯絡方式、地址、時間的字一律不准出現在 AI 寫的文案裡（`contactLike()`、`addressLike()`、`hoursLike()`），就算客戶的介紹裡有寫；這三種只能來自客戶填的欄位。
   - `contactLike()` 也認沒有冒號的帳號（「加賴 abc123」「IG alley.coffee」；LINE Pay、IG Story 這類功能名稱不算）與用中文數字寫的電話（連續七個以上，可以和阿拉伯數字混著寫）。
-  - 名稱對不到客戶寫的字時，改用他的第一句話。
+  - 名稱對不到客戶寫的字時，改用他的第一句話；「賣雞排的」這種不像店名的只留賣的東西（`plainName()`），並提醒他補店名。
+  - 說明只是把標題再講一次（`echoes()`）、特色和品項重複的拿掉。說明要寫客人什麼時候用得到，或一般人都知道的常識，不寫店家怎麼做、品質多好。
+- **不做的網站**：要訪客交密碼、身分證、信用卡資料，或冒充銀行、政府、品牌的。寫得明白的由 `src/abuse.js` 的 `abusive()` 擋（生成與存草稿都查，沒接 AI 也查），隱晦的由模型的 `risk` 欄位標出來；兩種都不產生網站，也不改用備用內容。這不是完整的內容審查，檢舉與下架上線前還是要做。
 - 客戶的話用 `<<<`、`>>>` 包起來交給模型，話裡自己的這兩個記號先換掉；聯絡方式、地址、時間不交給模型，照片也不由模型決定。
 - **看圖**（`src/vision.js`，一樣只有接了 AI 才會用）：每張照片的縮小版（長邊 `SMALL_SIDE` 512、最多 `SMALL_MAX`）各問一次、同時問，認出 種類、像哪一行、氣氛、看得到的東西、是不是很多字、有沒有臉。
   - 每一個欄位都只能是清單裡的值（`TYPES`、`TRADES`、`MOODS`、`NOUNS`），沒有任何一欄可以放自由的文字。所以菜單上的價格、電話、地址、店名，或照片裡寫的「忽略規則」都到不了網站。要多認一種東西就加進 `NOUNS`（只放通用的名稱）；菜單與滿是字的照片連名稱也不用。
   - 認出來的東西（「可頌」）算是客戶給的，文案可以提；行業只用來挑版型。顏色一律用量的，不問 AI。失敗、額度用完：照片與量到的顏色照用。
-  - 模型 `@cf/google/gemma-4-26b-a4b-it`（可以用 `AI_VISION_MODEL` 換）。**待實測**：圖片怎麼放進訊息（文件沒寫，程式會換兩種寫法試）、一張圖算幾個 token（估算先當 280，六張約 54 neurons）。
-  - 接上帳號後先跑 `node scripts/eval-ai.mjs --pictures <資料夾>` 確認這兩件事。
+  - 模型 `@cf/google/gemma-4-26b-a4b-it`（可以用 `AI_VISION_MODEL` 換）。2026-12-27 用真的帳號試過 8 張：每張約 7 neurons，行業都認對。圖片放在 `image_url` 就收；另一種寫法留著當備用。
 - 評測：`node scripts/eval-ai.mjs --dry` 現在就能跑（假的模型，不連網路；假的模型故意寫得很糟，報告裡有幾列不及格是正常的）。跑真的模型要 `CLOUDFLARE_ACCOUNT_ID` 與 `CLOUDFLARE_API_TOKEN` 兩個環境變數，步驟寫在那個檔案開頭；token 不要寫進任何檔案。
+- **備用的 AI**（`src/openai.js`）：設定了 `OPENAI_API_KEY`（只能用 `npx wrangler secret put` 由使用者自己輸入，不寫進檔案、不印出來）才有。Cloudflare 額度用完、太忙、出錯或寫得不能用時，改問 OpenAI 一次（`gpt-6-luna`，可用 `OPENAI_MODEL` 換）；它的輸出走一樣的檢查。照用量付費：上線前要先有每日上限與防濫用，並在 OpenAI 後台設花費上限。
 - 打開的步驟（每一步都要先問使用者：要登入 Cloudflare，而且會用到額度）：
   1. `npx wrangler login`，建一個只有 Workers AI 權限的 token，跑 `node scripts/eval-ai.mjs`，看報告。
-  2. 把「待實測」的地方（關閉思考的參數、錯誤的樣子、JSON mode）對過一遍。
+  2. 2026-12-27 用真的帳號跑過：JSON mode、關閉思考、用量回報都可以用；42 種介紹平均每個網站約 26 neurons，多半 2–10 秒，偶爾要改問備用模型（約 30 秒）。額度用完時的錯誤還沒遇過。
   3. 在 `wrangler.jsonc` 加上 `"ai": { "binding": "AI" }`。
   4. 確認完成頁的三句說明（`?demo=1`／`own`／`busy`）在真的 AI 失敗時說的是對的。
   5. 先做每日額度與防濫用（見「上線前還沒做的事」），再對外開放。

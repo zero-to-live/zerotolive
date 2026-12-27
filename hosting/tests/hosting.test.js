@@ -19,8 +19,8 @@ import { siteCssFor, siteCssPath } from "../src/site-css.js";
 import { siteBody } from "../src/site-html.js";
 import { STOCK, stockFor, stockIds } from "../src/stock.js";
 
-// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
-const NO_LOGO = { logo: "", logoLook: "", focus: {} };
+// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的其他欄位。
+const NO_LOGO = { logo: "", logoLook: "", focus: {}, shape: {}, picked: false };
 
 // 用真正的本機 Workers 執行環境與 D1 測試，不模擬。
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -165,7 +165,7 @@ const STOCK_OF = Object.fromEntries(await Promise.all(Object.entries(PROMPTS).ma
 const fileOf = (ref) => `/_z/stock/${ref.slice(6)}.jpg`;
 const REMINDER = "聯絡方式（電話、LINE 或 IG）";
 // 完成頁緊接在標題下面的說明：內容是模擬的時候才有。
-const TRIAL = "試用版：AI 還沒接上。現在網站上的店名和文案是事先寫好的範例，不是照你寫的話產生的。";
+const TRIAL = "試用版：AI 還沒接上。現在網站上的文案是事先寫好的範例，不是照你寫的話產生的。";
 const TOO_BIG = "送出的內容太長或格式不對";
 
 before(async () => {
@@ -225,9 +225,7 @@ describe("說一兩句話就拿到網站", () => {
 
   it("餐飲版型", async () => {
     const { done, site } = await create({ prompt: PROMPTS.food });
-    assert.ok(done.includes("餐飲版型"));
-    const { look, palette } = await chosen(PROMPTS.food);
-    assert.ok(done.includes(`樣子是「${describeLook(look, palette)}」`));
+    const { look } = await chosen(PROMPTS.food);
     assert.ok(site.includes(await shell("food", PROMPTS.food)));
     assert.ok(site.includes("<title>小巷咖啡｜台南巷子裡的手沖咖啡與自家烘焙</title>"));
     assert.match(site, h1(["轉進巷子，", "慢慢喝一杯。"]));
@@ -255,7 +253,6 @@ describe("說一兩句話就拿到網站", () => {
 
   it("服務業版型", async () => {
     const { done, site } = await create({ prompt: PROMPTS.service });
-    assert.ok(done.includes("服務業版型"));
     const { look } = await chosen(PROMPTS.service);
     assert.ok(site.includes(await shell("service", PROMPTS.service)));
     assert.ok(site.includes("晨光居家清潔"));
@@ -277,7 +274,6 @@ describe("說一兩句話就拿到網站", () => {
 
   it("個人作品版型", async () => {
     const { done, site } = await create({ prompt: PROMPTS.portfolio });
-    assert.ok(done.includes("個人作品版型"));
     const { look } = await chosen(PROMPTS.portfolio);
     assert.ok(site.includes(await shell("portfolio", PROMPTS.portfolio)));
     assert.ok(site.includes("林予安"));
@@ -304,7 +300,6 @@ describe("說一兩句話就拿到網站", () => {
   it("對不到範例時只用客戶自己寫的字", async () => {
     const { done, site } = await create({ prompt: PROMPTS.none });
     assert.ok(done.includes("「阿明的店」"));
-    assert.ok(done.includes("服務業版型"));
     assert.ok(site.includes(await shell("service", PROMPTS.none)));
     assert.ok(site.includes("<title>阿明的店</title>"));
     assert.match(site, h1(["阿明的店"]));
@@ -1458,7 +1453,7 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     // 第一個畫面：只有上傳的那一張，示意照片與標籤都不見了。
     const hero = part(html, "hero");
     assert.deepEqual(srcs(hero), [`/_z/photo/${id}`]);
-    assert.match(hero, new RegExp(`<figure class="photo[a-z -]*"><img src="/_z/photo/${id}" alt="小巷咖啡的照片" width="\\d+" height="\\d+" fetchpriority="high" decoding="async"></figure>`));
+    assert.match(hero, new RegExp(`<figure class="photo[a-z0-9 -]*"><img src="/_z/photo/${id}" alt="小巷咖啡的照片" width="\\d+" height="\\d+" fetchpriority="high" decoding="async"></figure>`));
     assert.doesNotMatch(hero, /示意圖|stock/);
     assert.ok(!html.includes(fileOf(STOCK_OF.food.hero)));
     // 故事旁邊還是示意照片，標籤還在；整頁剩一個標籤。
@@ -1490,7 +1485,7 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     assert.deepEqual(srcs(part(html, "items")), [`/_z/photo/${ids.item}`]);
     assert.match(part(html, "gallery"), /<h2 id="gallery"[^>]*>店內照片<\/h2>/);
     // 品項：只有「司康」有照片，另外兩項沒有，也不留空的框。
-    assert.match(part(html, "items"), new RegExp(`<figure class="photo[a-z -]*"><img src="/_z/photo/${ids.item}" alt="司康"[^>]*></figure>`));
+    assert.match(part(html, "items"), new RegExp(`<figure class="photo[a-z0-9 -]*"><img src="/_z/photo/${ids.item}" alt="司康"[^>]*></figure>`));
     assert.equal(count(part(html, "items"), "<figure"), 1);
     assert.equal(count(part(html, "items"), "<h3"), 3);
     // 整頁四張圖都是上傳的，沒有示意照片，也就沒有標籤。
@@ -1734,7 +1729,7 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     const first = stored(site.slug);
     const gallery = idOf(first.photos.gallery[0]);
     const item = idOf(first.items.list[1].photo);
-    assert.deepEqual(first.photos, { ...STOCK_OF.food, gallery: [`upload:${gallery}`] });
+    assert.deepEqual(first.photos, { ...STOCK_OF.food, gallery: [`upload:${gallery}`], shape: { [gallery]: "4x3", [item]: "4x3" } });
     assert.ok(section(await visit(site), "gallery"));
 
     // 完成頁列出四張，各有一顆「拿掉」，也說明存檔前會移除哪些資訊。
@@ -2152,7 +2147,7 @@ describe("normalize()：所有內容的唯一關卡", () => {
       story: { eyebrow: 24, title: 24, quote: [14], text: 320 },
       info: [{ label: 10, value: 60 }],
       contact: { title: 28, text: 80 },
-      photos: { hero: 0, story: 0, gallery: [], logo: 0, logoLook: 0, focus: {} },
+      photos: { hero: 0, story: 0, gallery: [], logo: 0, logoLook: 0, focus: {}, shape: {}, picked: {} },
       missing: [20],
     });
     // 長度以「字」計算，不會把表情符號切成一半。
@@ -2371,7 +2366,7 @@ describe("generate()：模擬生成", () => {
     for (const word of ["形容", "湊字數", "留空", "只能來自客戶自己填的欄位", "只列客戶提到的項目", "最多出現兩次", "hero.lead", "tags", "eyebrow", "不超過 8 個字", "繁體中文"]) {
       assert.ok(rules.includes(word), word);
     }
-    assert.equal(RULES.length, 9);
+    assert.equal(RULES.length, 10);
     assert.equal(new Set(RULES).size, RULES.length);
   });
 
@@ -2403,11 +2398,12 @@ describe("generate()：模擬生成", () => {
     const b = await generate({}, { prompt: PROMPTS.food });
     // 文案是同一份範例；風格、配色與示意照片跟著各自那段話走，所以兩家店長得不一樣。
     const plain = ({ content: { look, palette, photos, ...rest }, ...other }) => ({ ...other, content: rest });
-    assert.deepEqual(plain(a), plain(b));
+    // 名稱用客戶自己寫的，不會掛著範例的店名。
+    assert.deepEqual([a.content.name, b.content.name], ["阿嬤的麵店", "小巷咖啡"]);
+    assert.deepEqual(plain(a), plain({ ...b, content: JSON.parse(JSON.stringify(b.content).replaceAll("小巷咖啡", "阿嬤的麵店")) }));
     assert.deepEqual({ look: a.content.look, palette: a.content.palette }, compose("food", "阿嬤的麵店，在基隆賣乾麵", { photo: true, items: 3 }));
     assert.notEqual(lookKey("food", a.content.look, a.content.palette), lookKey("food", b.content.look, b.content.palette));
     assert.equal(a.simulated, true);
-    assert.equal(a.content.name, "小巷咖啡");
     assert.equal((await generate({}, { prompt: PROMPTS.none })).simulated, true);
   });
 

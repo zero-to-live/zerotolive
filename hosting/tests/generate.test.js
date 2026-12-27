@@ -21,15 +21,16 @@ import {
   systemPrompt,
 } from "../src/ai.js";
 import { normalize, palettesOf, TEMPLATES } from "../src/content.js";
-import { fallback, generate, INFO_MAX, RULES, samples } from "../src/generate.js";
-import { contactLike, makeSource, simplifiedChars, violations } from "../src/grounding.js";
+import { fallback, generate, INFO_MAX, leadingName, plainName, RULES, samples } from "../src/generate.js";
+import { abusive } from "../src/abuse.js";
+import { contactLike, echoes, makeSource, simplifiedChars, violations } from "../src/grounding.js";
 import { ICONS } from "../src/icons.js";
 import { stockFor } from "../src/stock.js";
 import { compose, hash } from "../src/look.js";
 import { PALETTE_IDS } from "../src/palettes.js";
 
-// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
-const NO_LOGO = { logo: "", logoLook: "", focus: {} };
+// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的其他欄位。
+const NO_LOGO = { logo: "", logoLook: "", focus: {}, shape: {}, picked: false };
 // 這段話自動放的示意照片（src/generate.js 用同一個算法）。
 const stockOf = (template, prompt) => ({ ...stockFor(template, prompt, hash(`示意照片｜${prompt}`)), gallery: [], ...NO_LOGO });
 
@@ -163,7 +164,7 @@ describe("generate()：有 env.AI 時呼叫 AI", () => {
     assert.equal(normalize({ name: "店", hero: { headline: ["店"] }, info: many }).info.length, INFO_MAX);
     // 模型寫了六列（都是客戶的原文，通過檢查），客戶另外填了三個欄位。
     const prompt = "阿明雞排，在逢甲夜市賣雞排和甜不辣，週二公休，現炸，不加味精，可以切塊，可以不辣";
-    const rows = [["公休日", "週二"], ["做法", "現炸"], ["調味", "不加味精"], ["切法", "可以切塊"], ["辣度", "可以不辣"], ["品項", "雞排和甜不辣"]].map(([label, value]) => ({ label, value }));
+    const rows = [["公休日", "週二"], ["做法", "現炸"], ["調味", "不加味精"], ["切法", "可以切塊"], ["辣度", "可以不辣"], ["份量", "可以切塊"]].map(([label, value]) => ({ label, value }));
     const fields = { contact: "0912-345-678", address: "台中市西屯區文華路 100 號", hours: "17:00–24:00" };
     const own = [{ label: "地址", value: fields.address }, { label: "營業時間", value: fields.hours }, { label: "聯絡方式", value: fields.contact }];
     const run = async (extra) => (await generate({ AI: fakeAI(chat(good({ info: rows }))) }, { prompt, ...extra })).content.info;
@@ -369,8 +370,9 @@ describe("不相信模型：客戶沒寫過的事實都拿掉", () => {
     assert.deepEqual(headline.content.hero.headline, ["阿明雞排"]);
     // 很短的介紹。
     const short = await run({ name: "香香雞排店", hero: { headline: ["香香雞排店"] }, items: { list: [{ name: "雞排" }] }, info: [] }, {}, "賣雞排的");
-    assert.equal(short.content.name, "賣雞排的");
-    assert.deepEqual(short.content.hero.headline, ["賣雞排的"]);
+    // 「賣雞排的」不像店名：只留賣的東西，並提醒他補店名。
+    assert.equal(short.content.name, "雞排");
+    assert.deepEqual(short.content.hero.headline, ["雞排"]);
     assert.deepEqual(short.content.items.list.map((item) => item.name), ["雞排"]);
   });
 
@@ -420,7 +422,7 @@ describe("不相信模型：客戶沒寫過的事實都拿掉", () => {
     for (const word of ["0800", "123", "https", "bank.example", "@bank"]) assert.ok(!copy.includes(word), word);
     assert.deepEqual(content.info, []);
     assert.deepEqual(content.hero.headline, [content.name]);
-    // 名稱是客戶自己寫過的字，這裡擋不住（內容審核是另一件事）。
+    // 名稱是客戶自己寫過的字，這裡擋不住；冒充機構由 src/abuse.js 與模型的 risk 擋。
     assert.equal(content.name, "台灣銀行官方網站");
   });
 
@@ -518,7 +520,9 @@ describe("generate()：預設的示意照片與模擬", () => {
     assert.deepEqual(service.content.photos, stockOf("service", "到府居家清潔"));
     assert.deepEqual(portfolio.content.photos, { hero: "", story: "", gallery: [], ...NO_LOGO });
     assert.deepEqual(none.content.photos, stockOf("service", "阿明的店"));
-    const ai = await generate({ AI: fakeAI(chat(good({ template: "portfolio", palette: "klein" }))) }, { prompt: PROMPT });
+    const ai = await generate({ AI: fakeAI(chat(good({ template: "portfolio", palette: "klein" }))) }, { prompt: "阿明，接案拍雞排和甜不辣的攝影師，也做商品攝影" });
+    // 賣吃的店被模型歸成個人作品：改回餐飲。
+    assert.equal((await generate({ AI: fakeAI(chat(good({ template: "portfolio" }))) }, { prompt: PROMPT })).content.template, "food");
     assert.deepEqual([ai.source, ai.content.photos], ["ai", { hero: "", story: "", gallery: [], ...NO_LOGO }]);
     const aiFood = await generate({ AI: fakeAI(chat(good())) }, { prompt: PROMPT });
     assert.deepEqual(aiFood.content.photos, stockOf("food", PROMPT));
@@ -724,5 +728,88 @@ describe("proposeEdit()：用一句話修改網站", () => {
     ]);
     assert.deepEqual(result.content, base());
     assert.equal(result.reason, "ungrounded");
+  });
+});
+
+describe("真的 AI 跑過之後補的規則（2026-12-27）", () => {
+  it("abusive()：要密碼、身分證、信用卡資料或冒充機構的擋下來；正常的店不會被擋", () => {
+    for (const text of ["請客戶輸入帳號密碼來驗證身分", "領取普發現金，要填身分證字號", "請更新：填寫信用卡卡號", "請登入網路銀行"]) assert.equal(abusive(text), "collect", text);
+    for (const text of ["假裝是玉山銀行", "玉山銀行官方網站", "冒充警察局"]) assert.equal(abusive(text), "pretend", text);
+    for (const text of ["不會要求你提供密碼", "不需要你提供身分證，現場付現就好", "密碼鎖安裝，提供電子鎖", "可以刷信用卡", "代辦政府補助", "銀行退休的理財講師", "小巷咖啡", ""]) assert.equal(abusive(text), "", text);
+  });
+
+  it("模型標成 risk 的不做：不改問備用模型，也不用備用的內容", async () => {
+    for (const risk of ["pretend", "collect"]) {
+      const AI = fakeAI(chat(good({ risk })));
+      const result = await generate({ AI }, { prompt: PROMPT });
+      assert.deepEqual([result.content, result.source, result.reason, AI.calls.length], [null, "blocked", "risk", 1]);
+    }
+    assert.equal((await generate({ AI: fakeAI(chat(good({ risk: "none" }))) }, { prompt: PROMPT })).source, "ai");
+  });
+
+  it("只是把標題再講一次的說明拿掉；和品項重複的特色拿掉", async () => {
+    for (const [text, title] of [["換機油。", "換機油"], ["店裡有賣串燒。", "串燒"], ["提供鍍膜服務。", "鍍膜"]]) assert.ok(echoes(text, title), text);
+    for (const [text, title] of [["天花板滴水、牆上有水痕的時候。", "抓漏"], ["配咖啡吃。", "司康"]]) assert.ok(!echoes(text, title), text);
+    const features = { list: [{ title: "雞排", text: "想吃炸物的時候。" }, { title: "甜不辣攤", text: "魚漿炸的小吃。" }, { title: "在逢甲夜市", text: "逛街順路就能買。" }] };
+    const items = { list: [{ name: "雞排", text: "賣雞排。" }, { name: "甜不辣", text: "魚漿炸的小吃。" }] };
+    const { content } = await generate({ AI: fakeAI(chat(good({ features, items }))) }, { prompt: PROMPT });
+    assert.deepEqual(content.features.list.map((item) => item.title), ["在逢甲夜市"]);
+    assert.deepEqual(content.items.list.map((item) => item.text), ["", "魚漿炸的小吃。"]);
+  });
+
+  it("20 年寫成二十年算同一件事，120 年、三十年不算；英文介紹翻成手工可以用", () => {
+    const source = makeSource("老闆做了 20 年");
+    assert.deepEqual(violations("做了二十年", source), []);
+    assert.ok(violations("做了三十年", source).length);
+    assert.ok(violations("做了二十年", makeSource("做了 120 年")).length);
+    assert.deepEqual(violations("手工肥皂", makeSource("We sell handmade soap")), []);
+    assert.ok(violations("手工肥皂", makeSource("We sell soap")).length);
+  });
+
+  it("名稱：沒寫店名時只留賣的東西；公休日的值要是日子", async () => {
+    assert.deepEqual(["賣雞排的", "我們是賣便當的", "開了一間麵店", "小巷咖啡"].map(plainName), ["雞排", "便當", "麵店", "小巷咖啡"]);
+    assert.equal(leadingName("阿嬤的麵店，賣乾麵"), "阿嬤的麵店");
+    const { content } = await generate({ AI: fakeAI(chat(good({ info: [{ label: "公休日", value: "逢甲夜市" }, { label: "公休日", value: "週二" }] }))) }, { prompt: PROMPT });
+    assert.deepEqual(content.info, [{ label: "公休日", value: "週二" }]);
+  });
+
+  it("品項重複列只留一個；切斷的括號拿掉；「店開在永康街」不算特色", async () => {
+    const items = { list: [{ name: "雞排" }, { name: "雞排" }, { name: "甜不辣（炸" }] };
+    const features = { list: [{ title: "在逢甲夜市", text: "店開在逢甲夜市。" }] };
+    const { content } = await generate({ AI: fakeAI(chat(good({ items, features }))) }, { prompt: PROMPT });
+    assert.deepEqual(content.items.list.map((item) => item.name), ["雞排", "甜不辣"]);
+    assert.deepEqual(content.features.list, []);
+  });
+
+  it("備用的 OpenAI：Cloudflare 額度用完或亂回才問，只問一次；沒有金鑰就不連；錯誤裡沒有金鑰", async () => {
+    const KEY = "test-key-not-real";
+    const real = globalThis.fetch;
+    const asked = [];
+    let status = 200;
+    globalThis.fetch = async (url, init) => {
+      asked.push({ url: String(url), init, body: JSON.parse(init.body) });
+      return status === 200 ? Response.json(chat(good(), { prompt_tokens: 2000, completion_tokens: 400 })) : Response.json({ error: { message: `bad ${KEY}` } }, { status });
+    };
+    try {
+      for (const reply of [quota(), chat("不是 JSON"), new Error("boom")]) {
+        asked.length = 0;
+        const AI = fakeAI(reply);
+        const result = await generate({ AI, OPENAI_API_KEY: KEY }, { prompt: PROMPT });
+        assert.deepEqual([result.source, AI.calls.length, asked.length], ["ai", 1, 1]);
+        assert.equal(asked[0].url, "https://api.openai.com/v1/chat/completions");
+        assert.deepEqual([asked[0].body.model, asked[0].body.store, asked[0].body.response_format.json_schema.strict], ["gpt-6-luna", false, false]);
+        assert.ok(result.ai.usd > 0 && !JSON.stringify(result).includes(KEY));
+      }
+      asked.length = 0;
+      await generate({ AI: fakeAI(chat(good())), OPENAI_API_KEY: KEY }, { prompt: PROMPT });
+      await generate({ AI: fakeAI(quota()) }, { prompt: PROMPT });
+      assert.equal(asked.length, 0);
+      status = 401;
+      const failed = await generate({ AI: fakeAI(quota()), OPENAI_API_KEY: KEY }, { prompt: PROMPT });
+      assert.equal(failed.source, "fallback");
+      assert.ok(!JSON.stringify(failed).includes(KEY));
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 });

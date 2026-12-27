@@ -27,8 +27,28 @@ const WORD = /(?:(?![\p{Script=Han}\p{Script=Bopomofo}\p{Script=Hiragana}\p{Scri
 const COMMON_WORDS = new Set(["line", "email", "wifi"]);
 
 // 把客戶寫的字整理成可以比對的來源。可以給好幾段（介紹、欄位、原本的網站內容）。
+// 用英文寫的介紹：這幾個字翻成中文會碰到 CLAIM，客戶自己寫了英文就等於寫過。
+const ENGLISH = [
+  [/\bhand[\s-]?made\b|\bhand[\s-]?crafted\b/, "手工 手作"],
+  [/\bhome[\s-]?made\b/, "自製 手工"],
+  [/\borganic\b/, "有機"],
+  [/\bnatural\b/, "天然"],
+  [/\bfresh(?:ly)?\b/, "新鮮"],
+  [/\bprofessional\b/, "專業"],
+];
+const translated = (text) => ENGLISH.filter(([word]) => word.test(text)).map(([, chinese]) => chinese).join("\n");
+
+// 「二十年」→「20年」：客戶用阿拉伯數字寫的，AI 改寫成中文數字也算同一件事。只處理 1–99。
+const DIGIT = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+function arabic(match) {
+  return match.replace(/^([一二三四五六七八九])?(十)?([一二兩三四五六七八九])?(?![零一二兩三四五六七八九十百千萬億])/u, (whole, tens, ten, ones) =>
+    whole ? String(ten ? (DIGIT[tens] ?? 1) * 10 + (DIGIT[ones] ?? 0) : (DIGIT[tens] ?? DIGIT[ones])) : whole,
+  );
+}
+
 export function makeSource(...texts) {
-  const text = fold(texts.filter((item) => typeof item === "string").join("\n"));
+  const own = fold(texts.filter((item) => typeof item === "string").join("\n"));
+  const text = [own, translated(own)].filter(Boolean).join("\n");
   return {
     text,
     flat: squash(text),
@@ -84,7 +104,7 @@ const BARE_PRICE = new RegExp(`(?:價|元|\\bnt\\$?|\\bntd|\\$)\\s*[:：]?\\s*($
 
 // —— 查證不了的說法：評價、得獎、保證、服務方式。客戶自己寫了才可以出現。——
 const CLAIM =
-  /得獎|獲獎|榮獲|金牌|銀牌|冠軍|第一名|第一品牌|米其林|必比登|認證|合格|專利|獨家|唯一|最好|最棒|最便宜|最大|最專業|最道地|首選|保證|零負評|好評|五星|口碑|人氣|排隊|名店|老字號|老店|祖傳|秘方|獨門|嚴選|頂級|職人|媒體|報導|網友|部落客|官方|授權|指定|政府|銀行|保固|免費|折扣|優惠|特價|買一送一|限量|賣完為止|不限時|外送|外帶|宅配|刷卡|停車|預約|報價|到府/g;
+  /得獎|獲獎|榮獲|金牌|銀牌|冠軍|第一名|第一品牌|米其林|必比登|認證|合格|專利|獨家|唯一|最好|最棒|最便宜|最大|最專業|最道地|首選|保證|零負評|好評|五星|口碑|人氣|排隊|名店|老字號|老店|祖傳|秘方|獨門|嚴選|頂級|職人|專業|親自|外酥內嫩|現炸|現做|現烤|現場|手工|手作|純手|天然|有機|無添加|新鮮|多年|經驗豐富|濃郁|皮薄|入味|選擇多|軟嫩|爽口|一對一|打電話|來電|媒體|報導|網友|部落客|官方|授權|指定|政府|銀行|保固|免費|折扣|優惠|特價|買一送一|限量|賣完為止|不限時|外送|外帶|宅配|刷卡|停車|預約|報價|到府/g;
 
 // 回傳這段文字裡「客戶沒寫過」的東西；空陣列代表可以用。
 // source 來自 makeSource()。
@@ -105,7 +125,9 @@ export function violations(value, source, { allowContact = false } = {}) {
   }
   for (const match of text.match(NUMERAL_FACT) ?? []) {
     if (ONLY_ONE.test(match)) continue;
-    if (!source.flat.includes(squash(match))) found.push(`「${match}」`);
+    const digits = arabic(match);
+    const same = digits !== match && new RegExp(`(?<!\\p{Nd})${digits}`, "u").test(source.tight);
+    if (!same && !source.flat.includes(squash(match))) found.push(`「${match}」`);
   }
   for (const match of text.matchAll(BARE_PRICE)) {
     if (match[1] !== "一" && !source.flat.includes(squash(match[0]))) found.push(`「${match[0]}」`);
@@ -147,6 +169,14 @@ export function literal(value, source) {
     .map(squash)
     .filter(Boolean);
   return parts.length > 0 && parts.every((part) => source.flat.includes(part));
+}
+
+// 說明只是把標題再講一次（「換機油：換機油。」「串燒：店裡有賣串燒。」）：去掉虛字以後，沒有標題以外的字。
+const FILLER = /提供|服務|店裡|本店|我們|這裡|可以|能夠|處理|辦理|專門|主打|相關|各類|各種|進行|店家|店名|位於|位在|[的有賣做是在也都附和與跟及了撰寫拍畫接修理會店開]/g;
+export function echoes(value, title) {
+  const rest = squash(value).replace(FILLER, "");
+  const said = new Set(squash(title));
+  return [...rest].every((char) => said.has(char));
 }
 
 // 看起來是地址或時間的值。這兩種只能來自客戶填的欄位。

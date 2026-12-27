@@ -433,7 +433,7 @@ describe("compose()：照客戶的話組一個樣子", () => {
     assert.equal(distance(a, far), 1);
   });
 
-  it("generate()：樣子由客戶的話決定，兩家很像的店拿到不一樣的網站；完成頁說得出是什麼樣子", async () => {
+  it("generate()：樣子由客戶的話決定，兩家很像的店拿到不一樣的網站；完成頁不講行話", async () => {
     const one = await generate({}, { prompt: "巷口的咖啡店，賣手沖和甜點" });
     const two = await generate({}, { prompt: "巷尾的咖啡店，賣手沖和甜點" });
     const again = await generate({}, { prompt: "巷口的咖啡店，賣手沖和甜點" });
@@ -443,8 +443,9 @@ describe("compose()：照客戶的話組一個樣子", () => {
       assert.equal(problem(content.template, content.look, content.palette), null);
       assert.deepEqual(normalize(content), content);
     }
+    // 完成頁第一眼只說網站好了，不講版型與樣子的行話。
     const done = await donePage({ content: one.content, url: `${HOME}/s/x`, simulated: true }).text();
-    assert.ok(done.includes(`「${describeLook(one.content.look, one.content.palette)}」`));
+    assert.ok(done.includes(`「${one.content.name}」的網站做好了`) && !done.includes(describeLook(one.content.look, one.content.palette)));
   });
 });
 

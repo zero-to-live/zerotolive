@@ -1,5 +1,5 @@
-import { credit, e, eyebrow, first, logo, nav, wideLogo } from "./parts.js";
-import { FOCUS } from "../seen.js";
+import { credit, e, eyebrow, first, logo, nav, thinLogo, wideLogo } from "./parts.js";
+import { FOCUS, ratioOf, SHAPES } from "../seen.js";
 
 // 每個選項（src/site/hero.js、items.js……）都照同一份約定寫，任何合規的組合才接得起來：
 //
@@ -35,7 +35,7 @@ ${block.lead ? `<p class="lead">${e(block.lead)}</p>` : ""}
 // 有 Logo 時放 Logo：方的旁邊照樣寫名稱，橫的長條就不再寫（見 parts.js 的 logo()）。
 const brandInner = (ctx, surface, text) => {
   const mark = logo(ctx, surface);
-  if (mark && wideLogo(ctx)) return mark;
+  if (mark && wideLogo(ctx)) return `${mark}${thinLogo(ctx) ? `<span>${e(ctx.content.name)}</span>` : ""}`;
   return `${mark || `<span class="glyph" aria-hidden="true">${first(ctx.content.name)}</span>`}<span>${e(text)}</span>`;
 };
 export const header = (ctx, { over = false, surface = "bg", brand = "" } = {}) => `<header class="top${over ? " over" : ""} sf-${surface}">
@@ -47,7 +47,7 @@ ${nav(ctx)}
 
 export const footer = (ctx) => `<footer class="bottom sf-bg">
 <div class="wrap">
-${ctx.content.photos.logo ? `<p class="foot-brand has-logo">${logo(ctx, "bg")}${wideLogo(ctx) ? "" : `<span>${e(ctx.content.name)}</span>`}</p>` : `<p class="foot-brand">${e(ctx.content.name)}</p>`}
+${ctx.content.photos.logo ? `<p class="foot-brand has-logo">${logo(ctx, "bg")}${wideLogo(ctx) && !thinLogo(ctx) ? "" : `<span>${e(ctx.content.name)}</span>`}</p>` : `<p class="foot-brand">${e(ctx.content.name)}</p>`}
 ${nav(ctx, "頁尾選單", false)}
 ${credit(ctx)}
 </div>
@@ -75,6 +75,7 @@ body{margin:0}
 .photo{position:relative;display:block;width:100%;overflow:hidden;isolation:isolate}
 .photo img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:50% 40%;font-size:.75rem}
 ${FOCUS.map((id, index) => `.at-${id} img{object-position:${[12, 50, 88][index % 3]}% ${[12, 45, 88][Math.floor(index / 3)]}%}`).join("")}
+${SHAPES.map((shape) => `.ar-${shape}{--ar:${Math.round(ratioOf(shape) * 1000) / 1000}}`).join("")}
 .stock-tag{position:absolute;right:.625rem;bottom:.625rem;z-index:3;padding:.125rem .5625rem;border-radius:999px;background:rgba(18,18,18,.66);border:1px solid rgba(255,255,255,.55);color:#fff;font-family:var(--sys);font-size:.75rem;font-weight:600;line-height:1.6;letter-spacing:.12em;white-space:nowrap;writing-mode:horizontal-tb}
 ${Array.from({ length: 24 }, (_, i) => `.u-${i + 1}{--u:${i + 1}}`).join("")}
 .sec{padding:var(--sec) 0}
@@ -106,9 +107,9 @@ ${Array.from({ length: 24 }, (_, i) => `.u-${i + 1}{--u:${i + 1}}`).join("")}
 .top .wrap{display:flex;align-items:center;justify-content:space-between;gap:1.5rem;min-height:4.5rem}
 .top.over{position:absolute;inset:0 0 auto;z-index:5;background:transparent}
 .brand{display:inline-flex;align-items:center;gap:.625rem;font-family:var(--disp);font-weight:var(--wd);font-size:1.1875rem;letter-spacing:.08em;line-height:1.35;text-decoration:none;min-width:0}
-.logo{display:block;flex:none;width:auto;height:2.75rem;max-width:min(11rem,46vw);object-fit:contain;font-size:.75rem}
+.logo{display:block;flex:none;width:auto;height:2.75rem;max-width:min(15rem,46vw);object-fit:contain;font-size:.75rem}
 .logo.mark{max-width:4.5rem}
-.logo.wide{height:auto;max-height:2.75rem;width:min(10rem,42vw);object-position:0 50%}
+.logo.wide{height:auto;max-height:3.25rem;width:min(13.75rem,44vw);object-position:0 50%}
 .logo.solid{border-radius:min(var(--r),.375rem)}
 .logo.on-white,.logo.on-black,.logo.on-mid{padding:.3125rem .4375rem;border-radius:min(max(var(--r),.25rem),.625rem);background:#fff}
 .logo.on-black{background:#1b1b1b}

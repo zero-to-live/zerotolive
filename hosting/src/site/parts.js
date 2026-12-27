@@ -2,7 +2,7 @@ import { escape } from "../html.js";
 import { icon } from "../icons.js";
 import { luminance, paletteOf } from "../palettes.js";
 import { toLch } from "../oklab.js";
-import { FOCUS } from "../seen.js";
+import { FOCUS, ratioOf, SHAPES } from "../seen.js";
 import { STOCK } from "../stock.js";
 
 // 每個區塊的排法（src/site/<軸>.js）共用的零件：文字一律在這裡經過 escape()，照片與連結的網址只在這裡組。
@@ -42,15 +42,24 @@ export function source(ref, alt, base) {
   return { src: `/_z/stock/${id}.jpg`, alt: entry.alt, stock: true, width: entry.width, height: entry.height };
 }
 
+// 一張上傳的照片的形狀 → class。沒有記形狀的是空字串，框用排法自己的比例。
+export function shapeClass(form) {
+  if (!SHAPES.includes(form)) return "";
+  const ratio = ratioOf(form);
+  return `ar-${form}${ratio < 0.9 ? " tall" : ratio > 2.2 ? " pano" : ""}`;
+}
+
 // 回傳 <figure>；沒有照片時回傳空字串。eager：第一個畫面的照片，不延後載入。
+// shape：照片代號 → 形狀（normalize() 檢查過的 photos.shape），框照著它開（.ar-<形狀>，CSS 裡是 --ar）；直的另外有 .tall，很長的橫幅有 .pano。
 // focus：照片代號 → 主角在哪裡（normalize() 檢查過的 photos.focus），裁切時對準那裡（.at-<位置>，沒有就是預設的中間偏上）。
-export function photo(ref, alt, { base, width, height, eager = false, className = "", focus = {} }) {
+export function photo(ref, alt, { base, width, height, eager = false, className = "", focus = {}, shape = {} }) {
   const image = source(ref, alt, base);
   if (!image) return "";
   const w = Number.isInteger(image.width) && Number.isInteger(image.height) ? image.width : width;
   const h = Number.isInteger(image.width) && Number.isInteger(image.height) ? image.height : height;
   const at = image.stock ? "" : focus[ref.slice(7)];
-  if (FOCUS.includes(at)) className = className ? `${className} at-${at}` : `at-${at}`;
+  const form = image.stock ? "" : shape[ref.slice(7)];
+  className = [className, FOCUS.includes(at) ? `at-${at}` : "", shapeClass(form)].filter(Boolean).join(" ");
   return `<figure class="photo${className ? ` ${className}` : ""}${image.stock ? " stock" : ""}"><img src="${escape(image.src)}" alt="${escape(image.alt)}" width="${w}" height="${h}"${
     eager ? ' fetchpriority="high"' : ' loading="lazy"'
   } decoding="async">${image.stock ? `<span class="stock-tag">示意圖</span>` : ""}</figure>`;
@@ -166,13 +175,24 @@ export const jumps = (ctx, className = "button") =>
 
 export const credit = (ctx) => `<p class="credit">用 <a href="${escape(ctx.home)}">ZeroToLive</a> 免費建立</p>`;
 
+// 這張照片記下來的形狀；沒有記（示意照片、舊的內容）是空字串。
+const formOf = (photos, ref) => (typeof ref === "string" && photos.shape?.[ref.slice(7)]) || "";
+
 // 三個放照片的位置。size 是那個位置的比例（外框的長寬比由 CSS 決定）。沒有照片時回傳空字串（相簿是空陣列）。
-export const heroShot = (ctx, size, className = "") => photo(ctx.content.photos.hero, `${ctx.content.name}的照片`, { ...size, base: ctx.base, focus: ctx.content.photos.focus, eager: true, className });
-export const storyShot = (ctx, size, className = "") => photo(ctx.content.photos.story, `${ctx.content.name}的故事照片`, { ...size, base: ctx.base, focus: ctx.content.photos.focus, className });
-export const galleryShots = (ctx, size = { width: 900, height: 900 }) =>
-  ctx.content.photos.gallery.map((ref, index) => photo(ref, `${ctx.content.name}${ctx.galleryAlt} ${index + 1}`, { ...size, base: ctx.base, focus: ctx.content.photos.focus })).filter(Boolean);
+export const heroShot = (ctx, size, className = "") => photo(ctx.content.photos.hero, `${ctx.content.name}的照片`, { ...size, base: ctx.base, focus: ctx.content.photos.focus, shape: ctx.content.photos.shape, eager: true, className });
+export const storyShot = (ctx, size, className = "") => photo(ctx.content.photos.story, `${ctx.content.name}的故事照片`, { ...size, base: ctx.base, focus: ctx.content.photos.focus, shape: ctx.content.photos.shape, className });
+// 相簿：[{ html, form }]，form 是那一張的形狀（沒有記的是空字串）。framed：框是不是照著每一張自己的形狀開。
+export const galleryShots = (ctx, size = { width: 900, height: 900 }, framed = true) => {
+  const { name, photos } = ctx.content;
+  return photos.gallery
+    .map((ref, index) => ({
+      html: photo(ref, `${name}${ctx.galleryAlt} ${index + 1}`, { ...size, base: ctx.base, focus: photos.focus, shape: framed ? photos.shape : {} }),
+      form: formOf(photos, ref),
+    }))
+    .filter(({ html }) => html);
+};
 // 品項的照片只會是客戶上傳的（normalize() 不讓示意照片放在品項上）。
-export const itemShot = (ctx, item, size, className = "") => photo(item.photo, item.name, { ...size, base: ctx.base, focus: ctx.content.photos.focus, className });
+export const itemShot = (ctx, item, size, className = "") => photo(item.photo, item.name, { ...size, base: ctx.base, focus: ctx.content.photos.focus, shape: ctx.content.photos.shape, className });
 
 // 區塊的標題（小標、標題、說明）。
 export const heading = (block, id) => `<div class="heading">
@@ -197,3 +217,5 @@ export function logo(ctx, surface) {
   return `<img class="logo ${shape}${tone === "solid" ? " solid" : ""}${plate}" src="${escape(image.src)}" alt="${shape === "wide" ? escape(name) : ""}" width="${shape === "wide" ? 176 : 48}" height="48" decoding="async">`;
 }
 export const wideLogo = (ctx) => Boolean(ctx.content.photos.logo) && ctx.content.photos.logoLook.endsWith("-wide");
+// 非常長的字標（寬是高的五倍以上）縮到頁首那麼寬會看不清楚，旁邊照樣寫名稱。
+export const thinLogo = (ctx) => ratioOf(formOf(ctx.content.photos, ctx.content.photos.logo) || "1x1") >= 5;

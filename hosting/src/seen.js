@@ -8,6 +8,15 @@ import { paletteOf, photoCode, recast } from "./palettes.js";
 // 3. explain()：用白話告訴店家讀到了什麼、所以怎麼做（完成頁）。
 // 量到的數字只會影響「從清單裡選哪一個」與三個通過格式檢查的顏色，永遠不會變成 HTML 或 CSS。
 
+// 照片的形狀（寬x高）：上傳的照片記下最接近的那一個（內容的 photos.shape），網站上的框照著它開，商品才不會被切掉一半。
+// 相鄰兩個差不到四分之一，所以照形狀開的框最多只會切掉一成多。
+export const SHAPES = ["1x2", "9x16", "2x3", "3x4", "4x5", "1x1", "5x4", "4x3", "3x2", "16x9", "2x1", "5x2", "3x1", "7x2", "5x1", "7x1"];
+export const ratioOf = (shape) => {
+  const [width, height] = shape.split("x").map(Number);
+  return width / height;
+};
+export const shapeOf = (ratio) => SHAPES.reduce((best, shape) => (Math.abs(Math.log(ratioOf(shape) / ratio)) < Math.abs(Math.log(ratioOf(best) / ratio)) ? shape : best));
+
 export const FOCUS = ["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"];
 
 // 一張照片量到的東西（全部是整數，除了 c 與 e）：
@@ -65,10 +74,11 @@ export function logoLook(shot) {
 // 哪一張放哪裡。shots：[{ id, role: "logo"|"cover"|"more", width, height, turned, seen, vision }]，順序是客戶選的順序。
 // - 封面就是封面。沒有給封面：餐飲與服務業從其他照片裡挑最撐得住大畫面的那一張；個人作品不挑（作品都留在作品區）。
 // - 其他的放相簿；有三張以上時，最不雜亂的那一張放在故事旁邊。不會放到某個品項上：我們不知道照片拍的是哪一項。
-const aspect = (shot) => (shot.seen ? shot.seen.r / 100 : shot.turned ? shot.height / shot.width : shot.width / shot.height);
+export const aspect = (shot) => (shot.seen ? shot.seen.r / 100 : shot.turned ? shot.height / shot.width : shot.width / shot.height);
 export function placePictures(shots, template) {
   const logo = shots.find((shot) => shot.role === "logo") ?? null;
   let hero = shots.find((shot) => shot.role === "cover") ?? null;
+  let picked = false;
   let rest = shots.filter((shot) => shot.role === "more");
   if (!hero && template !== "portfolio" && rest.length) {
     const fit = (shot) => {
@@ -77,6 +87,7 @@ export function placePictures(shots, template) {
     };
     hero = rest.reduce((best, shot) => (fit(shot) > fit(best) + 0.001 ? shot : best));
     rest = rest.filter((shot) => shot !== hero);
+    picked = true;
   }
   let story = null;
   if (template !== "portfolio" && rest.length >= 3) {
@@ -86,7 +97,8 @@ export function placePictures(shots, template) {
   }
   const ref = (shot) => (shot ? `upload:${shot.id}` : "");
   const focus = Object.fromEntries([hero, story, ...rest].filter((shot) => shot?.seen && shot.seen.f !== 4).map((shot) => [shot.id, FOCUS[shot.seen.f]]));
-  return { hero: ref(hero), story: ref(story), gallery: rest.map(ref), logo: ref(logo), logoLook: logo ? logoLook(logo) : "", focus };
+  const shape = Object.fromEntries([hero, story, ...rest, logo].filter(Boolean).map((shot) => [shot.id, shapeOf(aspect(shot))]));
+  return { hero: ref(hero), story: ref(story), gallery: rest.map(ref), logo: ref(logo), logoLook: logo ? logoLook(logo) : "", focus, shape, picked };
 }
 
 // ---------- 顏色 ----------
@@ -143,7 +155,7 @@ export const isFrom = (palette, facts) => Boolean(facts?.code) && facts.codes.in
 // content：已經放好照片的內容（photos）。shots：Map(照片代號 → { seen, width, height, turned })。
 // 回傳 null（沒有自己的照片），或：
 // { seed（同樣的照片永遠一樣的字串）, code（配色代號，沒有量到就是空的）, codes（同一組顏色的其他深淺）, cues（[{ weight, 軸: [選項] }]）,
-//   never（{ 軸: [選項] }）, main（封面量到的）, logo（Logo 量到的）, traits（讀到什麼）, accentFrom（主色是從哪裡來的）, tight（因為什麼不能用某些排法） }
+//   never（{ 軸: [選項] }）, main（封面量到的）, logo（Logo 量到的）, traits（讀到什麼）, accentFrom（主色是從哪裡來的）, lead（主色在照片裡的原色）, tight（因為什麼不能用某些排法） }
 export function lookFacts(content, shots) {
   const { photos } = content;
   const hero = shots.get(upload(photos.hero));
@@ -161,12 +173,14 @@ export function lookFacts(content, shots) {
   const mark = logo?.seen ?? null;
   let code = "";
   let accentFrom = "";
+  let lead = "";
   if (main || mark) {
     const all = main ? families(main.c, main.w) : [];
     const extra = families(others.flatMap((shot) => (shot.seen && shot.seen !== main ? shot.seen.c.map(([hex, share]) => [hex, Math.ceil(share / 2)]) : [])));
     const own = mark ? families(mark.c).filter((family) => family.c >= 0.05) : [];
     const [first] = own.length ? own : all.length ? all : extra;
     accentFrom = !first ? "" : own.length ? "logo" : "photo";
+    if (accentFrom === "photo") lead = first.hex.slice(1);
     const base = tone((main ?? mark).c);
     const second = first && [...own, ...all, ...extra].find((family) => hueGap(family.h, first.h) >= 38 && family.score >= first.score * 0.12);
     const accent = first?.hex ?? base;
@@ -184,10 +198,15 @@ export function lookFacts(content, shots) {
       const cool = main.w < -15 && main.s >= 4;
       const grey = main.s <= 4;
       const shade = letter === "d" ? "dark" : main.l >= 68 ? "bright" : "mid";
-      traits.push({ dark: "偏暗", bright: "明亮", mid: "明暗適中" }[shade], grey ? "幾乎沒有顏色" : warm ? "暖色調" : cool ? "冷色調" : "顏色中性");
+      // 整張的冷暖和主色對不上（暖燈下的藍色杯子）就不說冷暖，免得和旁邊的色票打架。
+      const agrees = accentFrom !== "photo" || isWarm(first.h) === warm;
+      traits.push({ dark: "偏暗", bright: "明亮", mid: "明暗適中" }[shade]);
+      if (grey) traits.push("幾乎沒有顏色");
+      else if (warm || cool) traits.push(...(agrees ? [warm ? "暖色調" : "冷色調"] : []));
+      else if (accentFrom !== "photo" || first.c < 0.06) traits.push("顏色中性");
       if (main.v >= 8 || main.s >= 40) traits.push("顏色鮮豔");
       else if (!grey && main.s <= 14) traits.push("顏色素雅");
-      if (shade === "dark") cues.push({ weight: 3, hero: ["full"], type: warm ? ["song", "edit", "brush"] : ["gothic", "edit", "song"], detail: ["hair", "block"], items: ["ledger", "bigtype"], rhythm: ["flat", "tale"], features: ["bubbles", "lines"], story: ["photo", "bleed"], order: ["d", "c"] }, { weight: 1.5, hero: ["overlap", "ledge"] });
+      if (shade === "dark") cues.push({ weight: 2, hero: ["full", "ledge", "overlap", "split"] }, { weight: 3, type: warm ? ["song", "edit", "brush"] : ["gothic", "edit", "song"], detail: ["hair", "block"], items: ["ledger", "bigtype"], rhythm: ["flat", "tale"], features: ["bubbles", "lines"], story: ["photo", "bleed"], order: ["d", "c"] });
       else if (letter === "s" || letter === "f") cues.push({ weight: 3, hero: ["poster", "round"], type: ["round", "gothic"], detail: ["sticker", "soft"], items: ["tiles", "cards"], photo: ["tilt", "plain"], rhythm: ["menu", "note", "tale"], features: ["cells", "strip", "memo"], story: ["photo", "bleed"], contact: ["card", "stub"] }, { weight: 1.5, hero: ["split", "ledge"], type: ["song"], detail: ["block", "tape"] });
       else if (shade === "bright" && main.s <= 20) cues.push({ weight: 3, hero: ["masthead", "card", "split", "overlap"], type: ["thin", "kai"], detail: ["hair", "soft"], items: ["rows", "cards"], photo: ["arch", "plain"], rhythm: ["flat", "tale"], features: ["strip", "memo"], story: ["letter", "side"], contact: ["duo", "card"] }, { weight: 1.5, type: ["brush", "edit"], items: ["ledger"] });
       else if (grey) cues.push({ weight: 3, hero: ["name", "split", "overlap", "masthead"], type: ["gothic", "edit"], detail: ["block", "hair"], items: ["bigtype"], photo: ["plain", "frame"], rhythm: ["dusk"], features: ["cells", "lines", "strip"], story: ["bleed", "photo"], contact: ["table"] });
@@ -223,9 +242,16 @@ export function lookFacts(content, shots) {
     } else if (ratio > 1.25) {
       if (code[1] !== "s" && code[1] !== "f") cues.push({ weight: 1.5, hero: ["full", "ledge", "masthead", "card"] });
       ban("hero", "name", "plate");
-      if (ratio > 1.75) ban("hero", "vertical", "split", "round", "poster");
+      // 很長的橫幅：只放進橫的框，不放滿版（滿版會把兩邊都切掉）。解析度太低時橫的框也不能用，才留著 overlap。
+      if (ratio > 2.2) ban("hero", "full", ...(wide >= 850 ? ["overlap"] : []));
+      if (ratio < 1.4) ban("hero", "ledge");
+      ban("hero", "vertical");
+      if (ratio > 1.75) ban("hero", "split", "round", "poster");
       traits.push("橫的");
-    } else cues.push({ weight: 1.5, hero: ["poster", "round", "split", "overlap"] });
+    } else {
+      ban("hero", "ledge", "masthead", "card", "sheet");
+      cues.push({ weight: 1.5, hero: ["poster", "round", "split", "overlap"] });
+    }
     if (hero.seen) {
       const { b, e } = hero.seen;
       // 字壓在照片的左下（滿版）與左邊：那幾格要夠乾淨。
@@ -248,7 +274,7 @@ export function lookFacts(content, shots) {
   if (hero?.vision?.mood && Object.hasOwn(MOOD_CUES, hero.vision.mood)) cues.push({ weight: 1.5, ...MOOD_CUES[hero.vision.mood] });
 
   const seed = [...(main ? [main] : []), ...(mark ? [mark] : [])].map((seen) => `${seen.c.map(([hex]) => hex).join("")}${seen.e}`).join("｜");
-  return { seed, code, codes: codesOf(code), cues, never, main, mark, traits, accentFrom, tight };
+  return { seed, code, codes: codesOf(code), cues, never, main, mark, traits, accentFrom, lead, tight };
 }
 
 // 看圖的 AI 說的氣氛（src/vision.js 的 MOODS）→ 偏好。
@@ -282,7 +308,7 @@ const OVER_PHOTO = ["full", "overlap"];
 // - led：[字]，所以網站怎麼做。現在的配色不是照這些照片來的（客戶自己換過、照片是後來才放的）就不說，回傳空的。
 export function explain(facts, content) {
   const read = [];
-  if (facts.main) read.push({ title: content.photos.hero.startsWith("upload:") ? "封面照片" : "照片", text: facts.traits.join("、"), colors: facts.main.c.slice(0, 5).map(([hex]) => hex) });
+  if (facts.main) read.push({ title: content.photos.hero.startsWith("upload:") ? "封面照片" : "照片", text: facts.traits.join("、"), colors: [...new Set([...(facts.lead ? [facts.lead] : []), ...facts.main.c.map(([hex]) => hex)])].slice(0, 5) });
   if (facts.mark) read.push({ title: "Logo", text: [...new Set(facts.mark.c.slice(0, 3).map(([hex]) => colorName(`#${hex}`)))].join("、"), colors: facts.mark.c.slice(0, 3).map(([hex]) => hex) });
   if (!isFrom(content.palette, facts)) return { read, led: [] };
   const { brand, surfaces } = paletteOf(content.palette);
@@ -295,10 +321,12 @@ export function explain(facts, content) {
   led.push(facts.accentFrom ? `${why}${KIND_WORDS[letter]}，主色是${facts.accentFrom === "logo" ? " Logo 的" : "照片裡的"}${accent}` : `${why}${KIND_WORDS[letter]}，沒有另外加顏色`);
   const { hero } = content.look;
   if (content.photos.hero.startsWith("upload:")) {
+    if (content.photos.picked) led.push("你沒有指定封面，所以從你放的照片裡，挑了這張最適合放大的");
     if (facts.tight.includes("busy") && !OVER_PHOTO.includes(hero)) led.push("封面的畫面很滿，所以字不壓在照片上");
-    else if (facts.traits.includes("直的")) led.push("封面是直的，所以用不會切掉太多的排法");
+    else if (facts.traits.includes("直的") && ["split", "vertical", "overlap", "poster"].includes(hero) && ratioOf(content.photos.shape[content.photos.hero.slice(7)] ?? "1x2") >= 0.66) led.push("封面是直的，所以用不會切掉太多的排法");
     else if (OVER_PHOTO.includes(hero) && facts.traits.includes("有留白")) led.push("封面有留白，所以字可以放在照片上");
     if (facts.tight.includes("small") && !["full", "ledge"].includes(hero)) led.push("封面的尺寸不大，所以沒有放到滿版");
   }
+  if (facts.main?.l < 24) led.push("這張照片很暗，放大後細節看不太清楚；換一張亮一點的，效果會更好");
   return { read, led };
 }

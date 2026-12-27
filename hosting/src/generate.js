@@ -15,12 +15,13 @@ import { hintsFrom } from "./vision.js";
 export const RULES = [
   "只根據客戶寫的內容發揮，不要編造電話、地址、營業時間、價格、評價、得獎、年資、客戶名單或任何數字。",
   "不要編造店家的規定、承諾或作業流程（例如不限時、賣完為止、事前報價、幾個步驟）。客戶沒說的做法就不要寫。",
-  "不要替客戶加形容或感受（安靜、道地、最好喝、客人都喜歡……），也不要寫湊字數的句子。沒有新的事可以說，那一欄就留空。",
+  "不要替店家加形容或感受（安靜、道地、外酥內嫩、親自、專業、最好喝……），也不要寫湊字數的句子。",
   "客戶提過的事實（公休日、服務地區……）放進 info；沒提到的放進 missing，讓客戶自己補。地址、營業時間、聯絡方式只能來自客戶自己填的欄位。",
   "產品與服務只列客戶提到的項目，可以描述，但不要自己多加品項或規格。",
   "同一件事在整頁最多出現兩次。主標題下的引言（hero.lead）與故事（story）不要把品項再列一遍。",
-  "品項的說明（text）如果只是把名稱換句話說，就留空；標籤（tags）不要重複品項名稱或已經寫過的事。",
+  "品項與特色的說明（text）寫一句對客人有用的話：客人什麼時候用得到（例如抓漏：「天花板滴水、牆上有水痕的時候。」），或一般人都知道的常識（例如司康：「英式的小點心，配茶或咖啡吃。」）。不要說店家怎麼做、花多久、品質多好。只是把名稱再講一次（「換機油：換機油。」）等於沒寫，想不到就留空。標籤（tags）不要重複已經寫過的事。",
   "小標（eyebrow）不要和它的標題講同一件事，重複就留空。",
+  "主標題下的引言（hero.lead）對客人說一句話：他什麼時候會想來找這家店。",
   "主標題自己斷行，每行不超過 8 個字。用繁體中文，句子短，語氣自然，不要誇大，不要用英文裝飾。",
 ];
 
@@ -150,7 +151,12 @@ const SAMPLES = [
 const cut = (value, max) => [...value].slice(0, max).join("");
 
 // 沒有對到任何範例時：只用客戶自己寫的字，不多寫任何東西。聯絡方式由 generate() 統一處理。
-export const deriveName = (prompt) => cut(prompt.split(/[，,。.！!？?\s]/)[0], 16) || "我的網站";
+// 客戶沒寫店名時，第一句常常是「賣雞排的」「我們是賣便當的」：當成名稱很怪，只留下賣的東西。
+export function plainName(name) {
+  const [, thing = ""] = /^(?:我們?|我們?這裡)?(?:是|在)?(?:專門)?(?:賣|做)([^，,。]{2,14}?)(?:的|生意的?)?$/u.exec(name) ?? /^(?:我們?)?(?:開了?|經營)一?[間家](.{2,14})$/u.exec(name) ?? [];
+  return thing || name;
+}
+export const deriveName = (prompt) => plainName(cut(prompt.split(/[，,。.！!？?\s]/)[0], 16)) || "我的網站";
 
 const EATING = /餐|吃|飯(?!店)|麵|鍋(?!爐)|便當|蛋糕|甜點|飲料|咖啡|茶(?!几)|雞排|炸物|壽司|粥|小吃|滷味|熱炒|燒烤|串燒|冰品/;
 export function fallback(prompt) {
@@ -175,6 +181,14 @@ const PLACE_LABELS = {
 // 資訊列最多幾列，和 src/content.js 的 normalize() 一樣（測試會對）。
 export const INFO_MAX = 6;
 
+// 客戶那段話一開頭就是名稱的時候（「阿嬤的麵店，在基隆賣乾麵」）拿出來；看不出來就是空字串。
+export function leadingName(prompt) {
+  const [, name = ""] = /^\s*(?:(?:我們?是|我叫|我們?的店叫|店名[是叫：:]?)\s*)?([^，,。.！!？?\s：:]{2,12})[，,。\s]/u.exec(prompt) ?? [];
+  return /^(?:我|想|要|在|幫|做|開|賣|請|這|有|專)/.test(name) || /(?:一間|一家|的(?:公司|店家))/.test(name) ? "" : name;
+}
+// 範例文案裡的店名換成客戶自己寫的：別人的店名不可以出現在他的 Logo 旁邊。
+const rename = (content, name) => JSON.parse(JSON.stringify(content).replaceAll(JSON.stringify(content.name).slice(1, -1), JSON.stringify(name).slice(1, -1)));
+
 // 回傳 { content, simulated, source }，AI 那條路另外有 reason（失敗時）與 ai（模型、用量，給評測看）。
 // - source："ai" 是 AI 依客戶的話寫的；"sample" 是模擬用的範例；"fallback" 是只用客戶自己寫的字。
 // - simulated：不是 AI 寫的都是 true。
@@ -189,14 +203,24 @@ export async function generate(env, { prompt, contact = "", address = "", hours 
   if (env?.AI) {
     const hints = hintsFrom(shots);
     const result = await generateWithAI(env, prompt, hints);
+    // AI 認出是冒充別人或騙資料：不做，也不改用備用的內容。
+    if (result.reason === "risk") return { content: null, simulated: false, source: "blocked", reason: "risk", ai: result.meta };
     content = result.content ?? fallback(prompt);
     // 文字的 AI 沒有寫成功、客戶也沒寫字：至少版型照看圖的 AI 猜的行業。
     if (!result.content && hints.template) content.template = hints.template;
+    if (plainName(content.name) !== content.name) {
+      const plain = plainName(content.name);
+      const headline = content.hero.headline.map((line) => (line === content.name ? plain : line));
+      content = { ...content, name: plain, hero: { ...content.hero, headline }, missing: ["店名", ...(content.missing ?? []).filter((item) => item !== "店名")] };
+    }
+    // 賣吃的店不會是「個人作品」；拍食物、畫食物的才是。
+    if (content.template === "portfolio" && EATING.test(prompt) && !/攝影|拍攝|插畫|設計|文案|剪輯/.test(prompt)) content.template = "food";
     source = result.content ? "ai" : "fallback";
     extra = { ...(result.content ? {} : { reason: result.reason }), ai: result.meta };
   } else {
     const sample = SAMPLES.find(({ match }) => match.test(prompt));
-    content = structuredClone(sample ? sample.content : fallback(prompt));
+    const name = leadingName(prompt);
+    content = sample ? (name ? rename(sample.content, name) : structuredClone(sample.content)) : fallback(prompt);
     source = sample ? "sample" : "fallback";
   }
   let info = [...(content.info ?? [])];

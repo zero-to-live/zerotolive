@@ -22,24 +22,37 @@ export async function createSite(env, content, shots = []) {
   const claimHash = await hash(secret);
   const json = JSON.stringify(content);
   const bytes = shots.reduce((sum, shot) => sum + shot.bytes.length, 0);
+  // 空間滿了就先說，不用把照片整批送進資料庫才發現（下面那一句 SQL 還是會再算一次）。
+  if (bytes) {
+    const row = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS total FROM photos").first();
+    if (row.total + bytes > PHOTOS_TOTAL_MAX) return { error: "total" };
+  }
   // 名稱是亂數產生的，撞名機率極低；真的撞到就換一個再試。
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const slug = newSlug();
     // 第一筆沒有新增（撞名、空間滿了）時，後面的條件也就不成立：照片認的是「這個名稱而且是這把密鑰」的網站。
-    const [{ meta }] = await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO sites (slug, live_version, created_at, claim_hash)
-         SELECT ?1, 1, ?2, ?3 WHERE ?4 = 0 OR (SELECT COALESCE(SUM(size), 0) FROM photos) + ?4 <= ?5
-         ON CONFLICT (slug) DO NOTHING`,
-      ).bind(slug, now, claimHash, bytes, PHOTOS_TOTAL_MAX),
-      env.DB.prepare("INSERT INTO site_versions (slug, version, content, created_at) SELECT ?, 1, ?, ? WHERE changes() = 1").bind(slug, json, now),
-      ...shots.map((shot) =>
+    let results;
+    try {
+      results = await env.DB.batch([
         env.DB.prepare(
-          `INSERT INTO photos (id, slug, content_type, size, width, height, created_at, bytes, seen)
-           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM sites WHERE slug = ?2 AND claim_hash = ?10)`,
-        ).bind(shot.id, slug, shot.type, shot.bytes.length, shot.width, shot.height, now, shot.bytes, shot.seen ? JSON.stringify(shot.seen) : null, claimHash),
-      ),
-    ]);
+          `INSERT INTO sites (slug, live_version, created_at, claim_hash)
+           SELECT ?1, 1, ?2, ?3 WHERE ?4 = 0 OR (SELECT COALESCE(SUM(size), 0) FROM photos) + ?4 <= ?5
+           ON CONFLICT (slug) DO NOTHING`,
+        ).bind(slug, now, claimHash, bytes, PHOTOS_TOTAL_MAX),
+        env.DB.prepare("INSERT INTO site_versions (slug, version, content, created_at) SELECT ?, 1, ?, ? WHERE changes() = 1").bind(slug, json, now),
+        ...shots.map((shot) =>
+          env.DB.prepare(
+            `INSERT INTO photos (id, slug, content_type, size, width, height, created_at, bytes, seen)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM sites WHERE slug = ?2 AND claim_hash = ?10)`,
+          ).bind(shot.id, slug, shot.type, shot.bytes.length, shot.width, shot.height, now, shot.bytes, shot.seen ? JSON.stringify(shot.seen) : null, claimHash),
+        ),
+      ]);
+    } catch (error) {
+      // 資料庫忙不過來或照片太大寫不進去：整批都不會寫入，請客戶稍後再試（表單上的字會留著）。
+      console.error("createSite", error?.message);
+      return { error: "busy" };
+    }
+    const [{ meta }] = results;
     if (meta.changes === 1) return { slug, claimCookie: cookie(`claim-${slug}`, secret, CLAIM_DAYS) };
     if (bytes) {
       const row = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS total FROM photos").first();

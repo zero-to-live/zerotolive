@@ -1,3 +1,4 @@
+import { ABUSE_MESSAGE } from "./abuse.js";
 import { basisOf, discardDraft, previewToken, publishDraft, readState, renewPreview, restorePrevious, saveDraft } from "./drafts.js";
 import { carryOver, describeChanges, parseFields, toFields } from "./edit.js";
 import { deniedPage, discardPage, editPage, reviewPage } from "./edit-pages.js";
@@ -77,6 +78,7 @@ export async function handleEdit(request, env, { slug, action = "", method, url,
     if (form.get("basis") !== view.basis) return moved(state);
     if (Object.keys(errors).length) return editPage({ ...view, fields, errors }, 400);
     const result = await saveDraft(env, slug, content, { secret, basis: view.basis });
+    if (result.error === "abuse") return editPage({ ...view, fields, error: ABUSE_MESSAGE }, 422);
     if (result.same) return done("same");
     if (result.content) return redirect(`/edit/${slug}/review`, cleaned ? [flashCookie(slug, "cleaned")] : []);
     if (result.error === "stale") return redirect(`/edit/${slug}/review`);

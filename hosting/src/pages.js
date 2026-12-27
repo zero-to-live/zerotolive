@@ -17,9 +17,9 @@ function allowScript(response) {
 }
 
 // 首頁：放照片、寫一句話、按生成。沒有腳本也能用（照片原樣送出、不量顏色）；有腳本時 /_z/create.js 會先縮小、量好再送。
-// ai：有沒有接 AI（env.AI）。有的話多一個隱藏的欄位放給 AI 看的縮小版，也可以不寫字；說明的字跟著真的會發生的事改。
+// ai：有沒有接 AI（env.AI）。backup：有沒有設定 OpenAI 當備用（照片可能交給它，要說清楚）。有的話多一個隱藏的欄位放給 AI 看的縮小版，也可以不寫字；說明的字跟著真的會發生的事改。
 // reselect：剛剛送出的有照片，這次要重選（瀏覽器不讓網頁幫忙選檔案）。
-export function createPage({ prompt = "", contact = "", address = "", hours = "", error = "", ai = false, reselect = false } = {}, status = 200) {
+export function createPage({ prompt = "", contact = "", address = "", hours = "", error = "", ai = false, backup = false, reselect = false } = {}, status = 200) {
   const drop = (name, title, hint, { multiple = false } = {}) => `<div class="drop drop-${name}">
 <label for="${name}">${title}</label>
 <p class="muted small hint" id="${name}-hint">${hint}</p>
@@ -42,9 +42,9 @@ ${ai ? `<input type="file" name="small" multiple hidden tabindex="-1" aria-hidde
 <fieldset class="drops">
 <legend>1. 放你的照片<span class="muted small">（沒有也可以）</span></legend>
 ${drop("cover", "封面或店面", "一張。會放在網站最上面，顏色也主要看這一張。")}
-${drop("more", "商品或作品", `店內的也可以。最多 ${MORE_MAX} 張，一次選好。`, { multiple: true })}
+${drop("more", "商品或作品", `店內的也可以。最多 ${MORE_MAX} 張，可以分幾次選。`, { multiple: true })}
 ${drop("logo", "Logo", "一張。有的話，主色會用它的顏色。")}
-<p class="muted small hint">可以用 JPEG、PNG 或 WebP。照片會公開在網站上，請只放你自己拍的、或有權使用的。拍攝地點、裝置等隱藏資訊，存檔前會移除。${ai ? "照片會交給 Cloudflare 的 AI 看是哪一種照片。" : ""}</p>
+<p class="muted small hint">可以用 JPEG、PNG 或 WebP。照片會公開在網站上，請只放你自己拍的、或有權使用的。拍攝地點、裝置等隱藏資訊，存檔前會移除。${ai ? `照片會交給 Cloudflare${backup ? " 或 OpenAI " : " "}的 AI 看是哪一種照片。` : ""}</p>
 </fieldset>
 <label class="step" for="prompt">2. ${ai ? "寫一句話" : "寫一兩句話"}<span class="limit">最多 ${PROMPT_MAX} 個字${ai ? "；有放照片的話可以不寫" : ""}</span></label>
 <textarea id="prompt" name="prompt"${ai ? "" : " required"} maxlength="${PROMPT_MAX}" placeholder="例如：小巷咖啡，在台南巷子裡賣手沖咖啡和自己烤的司康、肉桂捲，週一公休。">${escape(prompt)}</textarea>
@@ -87,6 +87,10 @@ select:focus,input[type=file]:focus{outline:3px solid #a7f3d0;border-color:#0478
 .thumbs{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem}
 .thumbs canvas{max-width:100%;height:5rem;width:auto;border-radius:.5rem;background:repeating-conic-gradient(#e4e4e7 0 25%,#fff 0 50%) 0 0/16px 16px}
 .drop-cover .thumbs canvas{height:auto;max-height:11rem}
+.thumb{position:relative;display:block;min-width:2.75rem}
+.thumb canvas{display:block}
+.create .thumb button{position:absolute;top:-.375rem;right:-.375rem;width:2.75rem;height:2.75rem;min-height:0;margin:0;padding:0;border:0;background:none;color:#fff;font-size:1.125rem;line-height:1}
+.create .thumb button::before{content:"×";display:grid;place-items:center;width:1.75rem;height:1.75rem;margin:auto;border-radius:50%;background:#18181b;border:2px solid #fff}
 .create button:disabled{opacity:.7;cursor:progress}
 .read dl{margin:.75rem 0 0;display:grid;gap:.625rem}
 .read dl div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.125rem .75rem;align-items:center}
@@ -117,7 +121,7 @@ select:focus,input[type=file]:focus{outline:3px solid #a7f3d0;border-color:#0478
 // - own：只用了客戶自己寫的字（沒有接 AI 又對不到範例，或 AI 沒有寫出能用的內容）。
 // - busy：AI 當天額度用完或暫時沒有容量，先只用客戶自己寫的字。
 export const NOTES = {
-  sample: "試用版：AI 還沒接上。現在網站上的店名和文案是事先寫好的範例，不是照你寫的話產生的。",
+  sample: "試用版：AI 還沒接上。現在網站上的文案是事先寫好的範例，不是照你寫的話產生的。",
   own: "這個網站上的字都是你自己寫的那幾句，我們沒有多寫任何內容。",
   busy: "AI 現在忙不過來，所以網站先只用你自己寫的那幾句，我們沒有多寫任何內容。",
 };
@@ -177,7 +181,7 @@ function photoForm({ slug, content, usage, note, locked }) {
     `<option value="hero">封面照片${placed(upload(content.photos.hero))}</option>`,
     `<option value="logo">Logo${placed(upload(content.photos.logo))}</option>`,
     `<option value="story">關於區塊的照片${placed(upload(content.photos.story))}</option>`,
-    `<option value="gallery"${content.photos.gallery.length >= GALLERY_MAX ? " disabled" : ""}>相簿（作品或店內照片）（${content.photos.gallery.length}／${GALLERY_MAX}）</option>`,
+    `<option value="gallery"${content.photos.gallery.length >= GALLERY_MAX ? " disabled" : ""}>相簿（商品、作品或店內照片）（${content.photos.gallery.length}／${GALLERY_MAX}）</option>`,
     ...content.items.list.map((item, index) => `<option value="item-${index}">品項「${escape(item.name)}」的照片${placed(upload(item.photo))}</option>`),
   ].join("\n");
   const where = (slot) => {
@@ -269,6 +273,8 @@ export const DID = {
   published: "發布了，網站已經換成新的內容。",
   discarded: "那份修改已經放棄，網站沒有變。",
   restored: "網站已經換成另一版了。想換回來，下面「修改網站」裡有一顆按鈕可以換。",
+  added: "照片放上網站了。",
+  removed: "照片已經從網站上拿掉了。",
   same: "內容和現在的網站一模一樣，所以沒有存。",
 };
 
@@ -291,7 +297,7 @@ export function donePage({ content, url, note = "", simulated = false, owner = f
     body: `<main>
 <h1>網站上線了</h1>
 ${which ? `<p class="note small">${NOTES[which]}</p>` : ""}
-<p class="muted">「${escape(content.name)}」的網站做好了（${TEMPLATES[content.template].label}版型，樣子是「${describe(content.look, content.palette)}」）。網址在下面，現在就能打開，也可以直接傳給別人。</p>
+<p class="muted">「${escape(content.name)}」的網站做好了。網址在下面，現在就能打開，也可以直接傳給別人。</p>
 ${owner && Object.hasOwn(DID, did) ? `<p class="notice did" role="status">${DID[did]}</p>` : ""}
 <a class="address" href="${escape(url)}">${escape(url)}</a>
 <a class="button" href="${escape(url)}">打開我的網站</a>

@@ -166,9 +166,12 @@ await check("選完馬上看得到小圖；太多張、不是照片：當場說�
   const { context, page } = await visit({ width: 390, height: 844, mobile: true });
   await page.setInputFiles('input[name="more"]', ["two.jpg", "corner.jpg"].map(file));
   await page.waitForFunction(() => document.querySelectorAll('[data-thumbs="more"] canvas').length === 2);
-  await page.setInputFiles('input[name="more"]', ["two.jpg", "two.jpg", "corner.jpg", "grey.png", "turned.jpg"].map(file));
+  await page.setInputFiles('input[name="more"]', ["two.jpg", "corner.jpg", "grey.png", "turned.jpg", "noise.jpg"].map(file));
   await page.waitForFunction(() => document.querySelector('[data-say="more"]').textContent.includes("最多放 4 張"));
-  await page.setInputFiles('input[name="more"]', []);
+  // 分兩次選會加在一起（重複的只算一張），最多四張；按 × 拿掉一張。
+  assert.equal(await page.evaluate(() => document.querySelector('input[name="more"]').files.length), 4);
+  await page.locator('[data-thumbs="more"] button').first().click();
+  await page.waitForFunction(() => document.querySelector('input[name="more"]').files.length === 3);
   await page.setInputFiles('input[name="cover"]', file("fake.jpg"));
   await page.waitForFunction(() => document.querySelector('[data-say="cover"]').textContent.includes("打不開"));
   await page.fill("#prompt", "店");

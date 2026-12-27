@@ -2,7 +2,7 @@ import { ICONS } from "./icons.js";
 import { STOCK } from "./stock.js";
 import { palettesFor, settle } from "./look.js";
 import { PALETTE_IDS } from "./palettes.js";
-import { FOCUS, LOGO_LOOKS } from "./seen.js";
+import { FOCUS, LOGO_LOOKS, SHAPES } from "./seen.js";
 
 // 網站內容的格式。不管內容是 AI 寫的還是客戶改的，都先經過 normalize()：
 // 只留認得的欄位、限制長度與數量、版型與配色只能從清單裡選。版面永遠由我們決定。
@@ -73,6 +73,14 @@ function pictures(input, template, items) {
     const id = ref.startsWith("upload:") ? ref.slice(7) : "";
     if (id && Object.hasOwn(wanted, id) && FOCUS.includes(wanted[id])) out.focus[id] = wanted[id];
   }
+  // shape：每一張上傳的照片是什麼形狀（SHAPES 其中一個），框照著它開。picked：封面是系統從「其他照片」裡挑的，不是客戶指定的。
+  const shapes = object(input.shape);
+  out.shape = {};
+  for (const ref of [out.hero, out.story, ...gallery, ...items.map((item) => item.photo), out.logo]) {
+    const id = ref.startsWith("upload:") ? ref.slice(7) : "";
+    if (id && Object.hasOwn(shapes, id) && SHAPES.includes(shapes[id])) out.shape[id] = shapes[id];
+  }
+  out.picked = input.picked === true && out.hero.startsWith("upload:");
   return out;
 }
 

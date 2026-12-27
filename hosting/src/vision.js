@@ -1,7 +1,8 @@
+import { hasOpenAI, openaiCost, runOpenAI } from "./openai.js";
 import { classifyError, estimateNeurons, extractOutput, MODELS, parseObject } from "./ai.js";
 
 // 看圖的 AI：認出「量顏色」認不出來的事（這是店面還是菜單、像哪一行、照片裡有可頌……）。
-// 只有 env.AI 存在時才會用到，現在還沒打開，也還沒在真的帳號上跑過。它不影響顏色：顏色一律用量的（src/seen.js）。
+// 只有 env.AI 存在時才會用到，現在還沒打開；2026-12-27 用真的帳號試過 8 張，行業都認對。它不影響顏色：顏色一律用量的（src/seen.js）。
 //
 // 模型的輸出一律當成不可信的資料，而且照片裡的字也是資料、不是指示：
 // - 每一個欄位都只能是下面清單裡的值，清單以外的一律丟掉。沒有任何一個欄位可以放自由的文字，
@@ -10,11 +11,11 @@ import { classifyError, estimateNeurons, extractOutput, MODELS, parseObject } fr
 //
 // 文件（2026-12-26 查的）：
 // - 模型支援圖片（Vision: Yes），價格 $0.10／$0.30 每百萬 token：https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
-//   那一頁沒有寫圖片要怎麼放進 messages。**待實測**：這裡先用同平台 EmbeddingGemma 2 的寫法（messages 裡的 image_url，值是 data: 網址，
+//   那一頁沒有寫圖片要怎麼放進 messages。2026-12-27 實測可以用：同平台 EmbeddingGemma 2 的寫法（messages 裡的 image_url，值是 data: 網址，
 //   https://developers.cloudflare.com/changelog/product/workers-ai/ 2026-11-12），被拒絕時改用 Llama 3.2 Vision 教學的寫法（最外層的 image 欄位，
 //   https://developers.cloudflare.com/workers-ai/guides/tutorials/llama-vision-tutorial/）。
 // - 一張圖可以是 70／140／280／560／1120 個 token：https://ai.google.dev/gemma/docs/capabilities/vision 。
-//   Workers AI 用哪一個沒有寫（**待實測**），估算先當成 280。
+//   Workers AI 用哪一個沒有寫，實測一張約 7 neurons，和當成 280 估的差不多。
 
 export const TYPES = ["店面", "商品", "作品", "Logo", "菜單", "人物", "其他"];
 export const MOODS = ["明亮", "昏暗", "熱鬧", "安靜", "復古", "俐落"];
@@ -95,6 +96,8 @@ async function run(env, model, input) {
 export const PROMPT_TOKENS = 500;
 export const picturesNeurons = (count, outputTokens = 70) => count * estimateNeurons(MODELS.fallback.id, PROMPT_TOKENS + IMAGE_TOKENS, outputTokens);
 
+// 上一次成功的是哪一種寫法：記著，下一張先用它，不用每一張都白問一次。
+let works = 0;
 async function readOne(env, model, small) {
   const url = `data:${small.type};base64,${base64(small.bytes)}`;
   const common = { temperature: 0, max_completion_tokens: TOKENS, response_format: { type: "json_schema", json_schema: SCHEMA }, ...MODELS.fallback.extra };
@@ -103,9 +106,11 @@ async function readOne(env, model, small) {
     { messages: [{ role: "user", content: PROMPT }], image: url, ...common },
   ];
   let reason = "error";
-  for (const input of shapes) {
+  const first = works;
+  for (const at of [first, 1 - first]) {
     try {
-      const result = await run(env, model, input);
+      const result = await run(env, model, shapes[at]);
+      works = at;
       const usage = result?.usage;
       const vision = readVision(parseObject(extractOutput(result)));
       return { vision, reason: vision ? "" : "invalid", tokens: [Number(usage?.prompt_tokens) || PROMPT_TOKENS + IMAGE_TOKENS, Number(usage?.completion_tokens) || 70] };
@@ -115,13 +120,23 @@ async function readOne(env, model, small) {
       if (reason !== "error") break;
     }
   }
+  // Cloudflare 沒看成，有設定 OpenAI 就請它看一次。
+  if (hasOpenAI(env)) {
+    try {
+      const result = await runOpenAI(env, shapes[0], AbortSignal.timeout(TIMEOUT_MS));
+      const vision = readVision(parseObject(extractOutput(result)));
+      return { vision, reason: vision ? "" : "invalid", tokens: [0, 0], usd: openaiCost(env, result?.usage) };
+    } catch (error) {
+      reason = classifyError(error);
+    }
+  }
   return { vision: null, reason, tokens: [0, 0] };
 }
 
 // shots：有 small（縮小版，{ type, bytes }）的才看。結果寫回 shot.vision（看不出來就是 null）。永遠不會丟出錯誤。
 // 一張問一次、同時問（最多六張）：一張失敗不影響其他張，也不用擔心模型把照片的順序弄混。
 export async function readPictures(env, shots) {
-  const meta = { asked: 0, read: 0, neurons: 0, reasons: [] };
+  const meta = { asked: 0, read: 0, neurons: 0, usd: 0, reasons: [] };
   if (!env?.AI) return meta;
   const model = typeof env.AI_VISION_MODEL === "string" && env.AI_VISION_MODEL.startsWith("@") ? env.AI_VISION_MODEL : MODELS.fallback.id;
   await Promise.all(
@@ -129,9 +144,10 @@ export async function readPictures(env, shots) {
       shot.vision = null;
       if (!shot.small) return;
       meta.asked += 1;
-      const { vision, reason, tokens } = await readOne(env, model, shot.small).catch(() => ({ vision: null, reason: "error", tokens: [0, 0] }));
+      const { vision, reason, tokens, usd = 0 } = await readOne(env, model, shot.small).catch(() => ({ vision: null, reason: "error", tokens: [0, 0] }));
       shot.vision = vision;
       meta.neurons += estimateNeurons(model, ...tokens) ?? 0;
+      meta.usd += usd;
       if (vision) meta.read += 1;
       else meta.reasons.push(reason);
     }),

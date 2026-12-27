@@ -834,6 +834,15 @@ describe("不合的內容會說清楚，不會默默改掉", () => {
     site = await create(PROMPTS.food);
   });
 
+  it("改成要訪客交密碼、冒充銀行的網站：不存，打的字都還在", async () => {
+    for (const text of ["請輸入帳號密碼驗證身分", "玉山銀行官方網站"]) {
+      const response = await edit(site, (form) => form.set("tagline", text));
+      assert.equal(response.status, 422);
+      assert.ok(response.text.includes("這種網站我們不能做") && response.text.includes(text));
+      assert.equal(state(site.slug).draft, null);
+    }
+  });
+
   it("太長：說出是哪一欄、上限幾個字、現在幾個字；不存檔，剛剛打的字都還在", async () => {
     const long = "很".repeat(LIMITS.name + 3);
     const response = await edit(site, (form) => {

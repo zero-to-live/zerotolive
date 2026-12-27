@@ -1,3 +1,4 @@
+import { abusive } from "./abuse.js";
 import { normalize } from "./content.js";
 import { hash, hmac, newSecret } from "./http.js";
 import { PREVIEW_HOURS } from "./limits.js";
@@ -112,11 +113,14 @@ function guard(candidate, source) {
   return next;
 }
 
+// 內容裡的每一段字。
+const words = (value) => (typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(words) : []);
+
 // 把一份修改存成草稿。change 是整份內容，或（patch: true）只有要改的那幾個欄位。
 // secret：建立者 Cookie 裡的認領密鑰（呼叫前已經用 ownsSite() 確認過），用來算預覽的鑰匙。
 // basis：表單畫出來時的 basisOf()；有給就要和現在的一樣。
 // 回傳 { content }（草稿存好了）、{ same: true }（和公開的一模一樣，不留草稿）或 { error }：
-// missing（沒有這個網站）、stale（草稿過期）、moved（表單是舊的）、required（少了名稱或主標題）、busy。
+// missing（沒有這個網站）、stale（草稿過期）、moved（表單是舊的）、required（少了名稱或主標題）、abuse（要訪客交密碼或冒充機構）、busy。
 export async function saveDraft(env, slug, change, { secret, patch = false, basis } = {}) {
   if (!/^[0-9a-f]{64}$/.test(secret ?? "")) return { error: "missing" };
   const state = await readState(env, slug);
@@ -126,6 +130,8 @@ export async function saveDraft(env, slug, change, { secret, patch = false, basi
   const source = state.draft?.content ?? state.live.content;
   const content = normalize(guard(patch ? merge(source, change) : change, source));
   if (!content) return { error: "required" };
+  // 做好以後才改成騙人的網站，一樣不行。每一欄分開看，免得兩欄的字湊在一起誤判。
+  if (words(content).some((value) => abusive(value))) return { error: "abuse" };
 
   const json = JSON.stringify(content);
   const was = state.draft ? state.draft.at : 0;

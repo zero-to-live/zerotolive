@@ -16,8 +16,8 @@ import { donePage, noteFor, noteQuery, NOTES, readNote } from "../src/pages.js";
 import { STOCK } from "../src/stock.js";
 import { PHOTO_CACHE, PHOTO_ERRORS, photoSlots, placePhoto, removePhoto, UPLOAD_JS, uploadIds } from "../src/photos.js";
 
-// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
-const NO_LOGO = { logo: "", logoLook: "", focus: {} };
+// 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的其他欄位。
+const NO_LOGO = { logo: "", logoLook: "", focus: {}, shape: {}, picked: false };
 
 // 客戶上傳照片。圖片檔是測試開始時用 Python 的 PIL 現做的真檔案（放在暫存資料夾），
 // 處理後的檔案再交給 PIL 打開，證明「還是同一張圖，只是附加資料不見了」。
@@ -971,7 +971,7 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
       assert.ok(owner.text.includes(`<form method="post" action="/done/${site.slug}/photo" enctype="multipart/form-data" data-photo-form>`));
       assert.ok(owner.text.includes('<input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>'));
       const options = [...owner.text.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map((match) => [match[1], match[2]]);
-      assert.deepEqual(options.slice(0, 4), [["hero", "封面照片"], ["logo", "Logo"], ["story", "關於區塊的照片"], ["gallery", "相簿（作品或店內照片）（0／6）"]]);
+      assert.deepEqual(options.slice(0, 4), [["hero", "封面照片"], ["logo", "Logo"], ["story", "關於區塊的照片"], ["gallery", "相簿（商品、作品或店內照片）（0／6）"]]);
       const items = state(site.slug).content.items.list;
       assert.ok(items.length >= 2);
       assert.deepEqual(options.slice(4), items.map((item, index) => [`item-${index}`, `品項「${item.name}」的照片`]));
@@ -1042,7 +1042,7 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
         assert.equal(response.status, 303, `${slot} ${name}: ${alert(response)}`);
         assert.equal(response.headers.location, `/done/${site.slug}`);
         assert.equal(response.headers["cache-control"], "no-store");
-        assert.equal(response.headers["set-cookie"], undefined);
+        assert.match(String(response.headers["set-cookie"]), /^__Host-flash-site-[a-z0-9]+=added; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=60$/);
         const now = state(site.slug);
         // 這一次新增的照片：上一步沒有的那一個代號。
         const known = new Set(steps.at(-1).photos.map((photo) => photo.id));
@@ -1166,7 +1166,7 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
     it("完成頁跟著更新：已經有照片的位置、相簿張數、還能放幾張", async () => {
       const page = (await send(BASE, `/done/${site.slug}`, { headers: { cookie: site.cookie } })).text;
       assert.ok(page.includes('<option value="hero">封面照片（已經有照片，會換成新的）</option>'));
-      assert.ok(page.includes("相簿（作品或店內照片）（3／6）"));
+      assert.ok(page.includes("相簿（商品、作品或店內照片）（3／6）"));
       // 留著的 8 張都算（包含剛被換掉、還在上一版裡的那一張）。
       assert.ok(page.includes("還可以再放 4 張"));
       const used = steps.at(-1).photos.reduce((sum, photo) => sum + photo.size, 0);
@@ -1535,7 +1535,8 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
       assert.equal((await send(site.host, `/_z/photo/${hero}`)).status, 200);
 
       const response = await remove(site, "hero", { was: `upload:${hero}` });
-      assert.deepEqual([response.status, response.headers.location, response.headers["cache-control"], response.headers["set-cookie"]], [303, `/done/${site.slug}`, "no-store", undefined]);
+      assert.deepEqual([response.status, response.headers.location, response.headers["cache-control"]], [303, `/done/${site.slug}`, "no-store"]);
+      assert.match(String(response.headers["set-cookie"]), /^__Host-flash-site-[a-z0-9]+=removed;/);
       const after = state(site.slug);
       assert.deepEqual([after.live, after.versions.length, after.photos.length], [before.live + 1, 2, before.photos.length]);
       assert.equal(after.content.photos.hero, "");
@@ -1753,7 +1754,8 @@ describe("上傳照片（本機 Workers 與 D1）", () => {
         const moved = await send(BASE, `/done/${own.slug}/photo?demo=${value}`, { method: "POST", headers, body: form.body });
         assert.equal(moved.status, 303, value);
         assert.match(moved.headers.location, new RegExp(`^/done/${own.slug}(\\?demo=own)?$`), value);
-        assert.equal(moved.headers["set-cookie"], undefined);
+        // 只有我們自己的那一個 Cookie，網址上的字塞不進標頭。
+        assert.deepEqual(moved.headers["set-cookie"], [`__Host-flash-${own.slug}=added; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=60`], value);
       }
     });
   });

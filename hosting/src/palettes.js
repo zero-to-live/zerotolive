@@ -172,11 +172,14 @@ function photoSeed(letter, accentHex, baseHex, secondHex) {
 
   if (letter === "d") {
     const accent = grey ? fromLch(0.92, tint * 0.5, baseHue) : fromLch(clamp(a.l, 0.74, 0.84), clamp(a.c * 1.2, 0.1, 0.15), hue);
-    // 底跟著照片的暗部走，深但不是純黑；卡片與換底的那一區各亮一階。
-    const deep = grey ? tint * 0.4 : clamp(tint * 1.5, 0.01, 0.028);
+    // 底跟著照片的暗部走，深但不是純黑，看得出是哪一種深色（深酒紅、深綠、深藍）；卡片與換底的那一區各亮一階。
+    const deep = grey ? tint * 0.4 : clamp(Math.max(b.c * 0.8, a.c * 0.22), 0.016, 0.045);
+    const low = grey ? 0.178 : clamp(0.15 + b.l * 0.1, 0.17, 0.215);
+    // 暗部本身沒什麼顏色時，用主色的色相。
+    const deepHue = !grey && b.c < 0.02 ? hue : baseHue;
     const ink = fromLch(0.945, grey ? 0.003 : 0.016, baseHue);
     const dark = fromLch(0.19, grey ? 0.004 : 0.025, hue);
-    return { label, kind: "dark", bg: fromLch(0.178, deep, baseHue), ink, accent, onAccent: dark, band: apart && !grey ? fromLch(0.25, clamp(c2 * 0.45, 0.02, 0.045), hue2) : fromLch(0.225, deep * 1.2, baseHue), bandInk: ink, inv: fromLch(0.945, grey ? 0.003 : 0.018, baseHue), invInk: night, card: fromLch(0.272, deep * 1.25, baseHue), brand: fromLch(0.178, deep, baseHue), on: accent };
+    return { label, kind: "dark", bg: fromLch(low, deep, deepHue), ink, accent, onAccent: dark, band: apart && !grey ? fromLch(0.25, clamp(c2 * 0.45, 0.02, 0.045), hue2) : fromLch(low + 0.047, deep * 1.2, deepHue), bandInk: ink, inv: fromLch(0.945, grey ? 0.003 : 0.018, baseHue), invInk: night, card: fromLch(low + 0.094, deep * 1.25, deepHue), brand: fromLch(low, deep, deepHue), on: accent };
   }
   if (letter === "f") {
     // 整頁都是主色：亮的顏色配深字，其餘調深一點配淺字；強調的那一塊用第二色。
@@ -209,7 +212,9 @@ export function paletteOf(id) {
   if (!match) return null;
   if (!derived.has(id)) {
     if (derived.size >= 128) derived.delete(derived.keys().next().value);
-    derived.set(id, build(photoSeed(match[1], ...match.slice(2).map((part) => `#${part}`))));
+    const seed = photoSeed(match[1], ...match.slice(2).map((part) => `#${part}`));
+    // 分頁小圖示用 brand 配 on，一樣要看得清楚。
+    derived.set(id, build({ ...seed, on: ensure(seed.on, seed.brand, 4.6, seed.on) }));
   }
   return derived.get(id);
 }

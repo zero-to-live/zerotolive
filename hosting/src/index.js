@@ -1,3 +1,4 @@
+import { ABUSE_MESSAGE, abusive } from "./abuse.js";
 import { CREATE_JS } from "./browser.js";
 import { readCreate, readShots as readFiles } from "./create.js";
 import { readState } from "./drafts.js";
@@ -6,8 +7,9 @@ import { STYLE_EDIT } from "./edit-pages.js";
 import { EDIT_PATH, handleEdit, showPreview } from "./edit-routes.js";
 import { generate } from "./generate.js";
 import { STYLE, STYLE_EXTRA, STYLE_TODO } from "./html.js";
-import { readCookie, readFlash, redirect, sameOrigin, spendFlash } from "./http.js";
+import { flashCookie, readCookie, readFlash, redirect, sameOrigin, spendFlash } from "./http.js";
 import { CONTACT_MAX, EXTRA_MAX, PROMPT_MAX } from "./limits.js";
+import { hasOpenAI } from "./openai.js";
 import * as pages from "./pages.js";
 import { PHOTO_ERRORS, PHOTO_ID, photoUsage, readShots, receivePhoto, receiveRemoval, servePhoto, UPLOAD_JS } from "./photos.js";
 import { siteCssFor } from "./site-css.js";
@@ -39,8 +41,9 @@ const CREATE_ERRORS = {
 
 async function create(request, env) {
   const ai = Boolean(env.AI);
+  const backup = hasOpenAI(env);
   const received = await readCreate(request);
-  if (received.error) return pages.createPage({ ai, error: received.error }, received.status);
+  if (received.error) return pages.createPage({ ai, backup, error: received.error }, received.status);
   const { data, files } = received;
   const line = (value) =>
     String(value ?? "")
@@ -54,7 +57,7 @@ async function create(request, env) {
   const filled = { prompt, contact, address, hours };
   const photos = files.logo.length + files.cover.length + files.more.length;
   // 出錯時把字留在表單裡。照片留不住（瀏覽器不讓我們幫忙選檔案），所以要明講得重選。
-  const again = (error, status) => pages.createPage({ ...filled, ai, error, reselect: photos > 0 }, status);
+  const again = (error, status) => pages.createPage({ ...filled, ai, backup, error, reselect: photos > 0 }, status);
   // 先檢查字再看照片：字不對就不用處理照片。有接 AI 又有照片時，可以一個字都不寫。
   if (!prompt && !(ai && photos)) return again("請先寫一兩句話，告訴我們你要做什麼網站。", 400);
   for (const [value, max, label] of [
@@ -66,11 +69,14 @@ async function create(request, env) {
     const length = [...value].length;
     if (length > max) return again(`${label}最多 ${max} 個字，現在是 ${length} 個字。`, 400);
   }
+  // 冒充機構、要訪客交密碼或身分證的網站不做。
+  if (abusive(prompt, contact, address, hours)) return again(ABUSE_MESSAGE, 422);
   const { shots, error, status } = await readFiles(received);
   if (error) return again(`${error}網站還沒有做。`, status);
   if (ai) await readPictures(env, shots);
 
   const { content, source, reason } = await generate(env, { ...filled, shots });
+  if (reason === "risk") return again(ABUSE_MESSAGE, 422);
   if (!content) return again("這次沒有做成功，請換個說法再試一次。", 502);
   const created = await createSite(env, content, shots);
   if (created.error) return again(CREATE_ERRORS[created.error], 503);
@@ -113,7 +119,7 @@ export default {
     if (method !== "GET" && method !== "POST") return new Response(null, { status: 405 });
     if (method === "POST" && !sameOrigin(request, home)) return new Response(null, { status: 403 });
 
-    if (pathname === "/") return method === "GET" ? pages.createPage({ ai: Boolean(env.AI) }) : create(request, env);
+    if (pathname === "/") return method === "GET" ? pages.createPage({ ai: Boolean(env.AI), backup: hasOpenAI(env) }) : create(request, env);
     if (pathname === "/_z/upload.js" && method === "GET") return script(UPLOAD_JS);
     if (pathname === "/_z/create.js" && method === "GET") return script(CREATE_JS);
 
@@ -143,7 +149,7 @@ export default {
 
       // 上傳或拿掉照片：不是建立者就不讀內容，直接拒絕。
       const result = !owner ? { error: "owner" } : done[3] ? await receiveRemoval(request, env, slug) : await receivePhoto(request, env, slug);
-      if (!result.error) return redirect(`/done/${slug}${pages.noteQuery(note)}`);
+      if (!result.error) return redirect(`/done/${slug}${pages.noteQuery(note)}`, [flashCookie(slug, done[3] ? "removed" : "added")]);
       const [status, error] = PHOTO_ERRORS[result.error] ?? PHOTO_ERRORS.form;
       return show({ error, status });
     }

@@ -2,7 +2,7 @@ import { normalize } from "./content.js";
 import { readBytes, readForm } from "./http.js";
 import { inspect, LOGO_SIDE_MIN, PIXELS_MAX, SIDE_MAX, SIDE_MIN } from "./images.js";
 import { GALLERY_MAX, PHOTO_BODY_MAX, PHOTO_MAX, PHOTOS_PER_SITE, PHOTOS_SITE_BYTES, PHOTOS_TOTAL_MAX } from "./limits.js";
-import { FOCUS, logoLook, readOne } from "./seen.js";
+import { aspect, FOCUS, logoLook, readOne, shapeOf } from "./seen.js";
 import { liveRow } from "./sites.js";
 import { NO_DRAFT, prune, publish, sweep } from "./versions.js";
 
@@ -25,7 +25,7 @@ export const PHOTO_ERRORS = {
   form: [400, "上傳的格式不對，請從這一頁的表單重新選一張照片。"],
   empty: [400, "請先選一張照片。"],
   big: [413, `照片太大了，最大 ${megabytes(PHOTO_MAX)}。請先縮小再試一次。`],
-  type: [415, "這個檔案不是 JPEG、PNG 或 WebP 照片，所以沒有放上去。iPhone 的 HEIC 照片請先轉成 JPEG。"],
+  type: [415, "這個檔案不是 JPEG、PNG 或 WebP 照片，所以沒有放上去。iPhone 的 HEIC 照片，可以在手機上把照片截圖，再選那張截圖。"],
   broken: [400, "這張照片的檔案不完整或已經損壞，請換一張，或重新存檔再試一次。"],
   trailing: [400, "這個檔案在照片後面還夾帶了其他資料，為了安全沒有收下。請重新存成一般的 JPEG、PNG 或 WebP 再試一次。"],
   dimensions: [400, `照片的寬和高都要在 ${SIDE_MIN} 到 ${SIDE_MAX} 像素之間，而且總共不超過 ${PIXELS_MAX / 10_000} 萬像素。請先縮小再試一次。`],
@@ -77,6 +77,8 @@ export function placePhoto(content, slot, id, shot = { width: 1, height: 1 }) {
   } else if (item && Number(item[1]) < next.items.list.length) next.items.list[Number(item[1])].photo = ref;
   else return "slot";
   if (shot.seen && shot.seen.f !== 4 && slot !== "logo") next.photos.focus = { ...next.photos.focus, [id]: FOCUS[shot.seen.f] };
+  next.photos.shape = { ...next.photos.shape, [id]: shapeOf(aspect(shot)) };
+  if (slot === "hero") next.photos.picked = false;
   return normalize(next) ?? "slot";
 }
 

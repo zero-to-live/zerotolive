@@ -1,7 +1,7 @@
 import { text } from "./content.js";
 import { readBytes, readForm } from "./http.js";
 import { inspect, LOGO_SIDE_MIN } from "./images.js";
-import { CREATE_BODY_MAX, CREATE_BYTES, MORE_MAX, PHOTO_MAX, SMALL_MAX } from "./limits.js";
+import { CREATE_BODY_MAX, CREATE_BYTES, CREATE_PARTS_MAX, MORE_MAX, PHOTO_MAX, SMALL_MAX } from "./limits.js";
 import { newPhotoId, PHOTO_ERRORS } from "./photos.js";
 import { readSeen } from "./seen.js";
 
@@ -12,6 +12,23 @@ const megabytes = (bytes) => `${Math.round(bytes / 100_000) / 10} MB`;
 const TOO_BIG = `照片加起來太大了，一次最多 ${megabytes(CREATE_BYTES)}。請少放幾張，或先把照片縮小；做好之後還可以再放。`;
 // 整個請求就超過上限時，連表單都不拆，所以字也留不住。
 const TOO_BIG_BODY = `${TOO_BIG}這次送出的字也沒有留下來，要再寫一次。`;
+
+// 表單裡有幾個欄位：數分隔線。幾百萬個空的小欄位會讓拆表單花掉很多時間與記憶體，所以拆之前先擋。
+function countParts(body, type) {
+  const boundary = /;\s*boundary=(?:"([^"]{1,70})"|([^\s;]{1,70}))/i.exec(type);
+  if (!boundary) return Infinity;
+  const mark = new TextEncoder().encode(`--${boundary[1] ?? boundary[2]}`);
+  let count = 0;
+  for (let at = body.indexOf(mark[0]); at !== -1; at = body.indexOf(mark[0], at + 1)) {
+    let same = 1;
+    while (same < mark.length && body[at + same] === mark[same]) same += 1;
+    if (same === mark.length) {
+      count += 1;
+      if (count > CREATE_PARTS_MAX + 1) return count;
+    }
+  }
+  return count;
+}
 
 // 回傳 { data（讀欄位用，get()）, files: { logo: [], cover: [], more: [] }, small: [], seen } 或 { error }。
 export async function readCreate(request) {
@@ -27,14 +44,16 @@ export async function readCreate(request) {
   if (Number(declared) > CREATE_BODY_MAX) return { error: TOO_BIG_BODY, status: 413 };
   const body = await readBytes(request, CREATE_BODY_MAX);
   if (!body) return { error: TOO_BIG_BODY, status: 413 };
+  if (countParts(body, type) > CREATE_PARTS_MAX + 1) return { error: "送出的內容格式不對，請再試一次。", status: 400 };
   let form;
   try {
     form = await new Response(body, { headers: { "content-type": type } }).formData();
   } catch {
     return { error: "送出的內容格式不對，請再試一次。", status: 400 };
   }
-  // 沒選檔案時瀏覽器送的是空的欄位；文字欄位裡放檔案、檔案欄位裡放文字都不算。
-  const files = (name) => form.getAll(name).filter((file) => typeof file !== "string" && file.size);
+  // 沒選檔案時瀏覽器送的是沒有名字的空欄位；有名字但是空的是「選了、可是讀不到內容」，要留著，後面才說得出是哪一張。
+  // 文字欄位裡放檔案、檔案欄位裡放文字都不算。
+  const files = (name) => form.getAll(name).filter((file) => typeof file !== "string" && (file.size || file.name));
   const data = { get: (name) => (typeof form.get(name) === "string" ? form.get(name) : "") };
   return { data, files: { logo: files("logo"), cover: files("cover"), more: files("more") }, small: files("small"), seen: data.get("seen") };
 }
@@ -56,6 +75,7 @@ export async function readShots({ files, small, seen }) {
   for (const { role, index, file, label } of list) {
     const name = text(file.name, 40);
     const which = `${label}${name ? `（${name}）` : ""}`;
+    if (!file.size) return { error: `${which}是空的，讀不到內容（可能還在雲端，沒有下載下來）。請先打開那張照片，再重新選一次。`, status: 400 };
     const image = file.size > PHOTO_MAX * 2 ? { ok: false, reason: "big" } : inspect(new Uint8Array(await file.arrayBuffer()), role === "logo" ? LOGO_SIDE_MIN : undefined);
     const reason = !image.ok ? image.reason : image.bytes.length > PHOTO_MAX ? "big" : "";
     if (reason) {

@@ -1,3 +1,4 @@
+import { boxFor, rowsOf } from "../src/site/gallery.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CREATE_JS, MEASURE, UPLOAD_JS } from "../src/browser.js";
@@ -399,7 +400,57 @@ describe("生成時一起放照片", () => {
   it("照片寫到一半出錯：整個交易退回，沒有半個網站", async () => {
     const env = envOf();
     env.DB.raw.exec("CREATE TRIGGER boom BEFORE INSERT ON photos WHEN (SELECT COUNT(*) FROM photos) = 1 BEGIN SELECT RAISE(ABORT, 'boom'); END");
-    await assert.rejects(submit(env, { prompt: PROMPT }, { files: { cover: png(300, 300), more: [png(300, 300)] } }), /boom/);
+    const response = await submit(env, { prompt: PROMPT }, { files: { cover: png(300, 300), more: [png(300, 300)] } });
+    // 說得出來要再試一次，客戶寫的字留在表單裡。
+    assert.equal(response.status, 503);
+    assert.ok((await response.text()).includes(PROMPT));
+    empty(env);
+  });
+});
+
+describe("照片的形狀與表單的上限", () => {
+  const shot = (form) => ({ form, html: "" });
+  it("相簿：緊貼的排法每張都排到、順序不變；一樣大的格子挑最不吃虧的框", () => {
+    const forms = ["9x16", "3x4", "1x1", "4x3", "16x9", "3x1"];
+    for (let count = 1; count <= 6; count += 1) {
+      const shots = forms.slice(0, count).map(shot);
+      assert.deepEqual(rowsOf(shots).flat(), shots);
+    }
+    assert.equal(boxFor([shot("1x1"), shot("1x1")]), "1x1");
+    assert.equal(boxFor([shot("4x5"), shot("4x5")]), "4x5");
+    assert.equal(boxFor([shot("3x2"), shot("3x2")]), "3x2");
+  });
+
+  it("normalize()：形狀只收清單上的、而且是這份內容用到的照片；picked 只會是真假", () => {
+    const [id, other] = ["a".repeat(32), "b".repeat(32)];
+    const photos = (extra) => normalize({ name: "店", hero: { headline: ["店"] }, photos: { hero: `upload:${id}`, ...extra } }).photos;
+    assert.deepEqual(photos({ shape: { [id]: "4x3" }, picked: true }).shape, { [id]: "4x3" });
+    for (const shape of [{ [id]: "4x3;}" }, { [id]: "99x1" }, { [other]: "4x3" }, "4x3", null, { __proto__: { [id]: "4x3" } }]) assert.deepEqual(photos({ shape }).shape, {});
+    for (const picked of ["是", 1, {}, null]) assert.equal(typeof photos({ picked }).picked, "boolean");
+  });
+
+  it("沒給封面：說得出是從照片裡挑的", async () => {
+    const env = envOf();
+    const { slug, cookie } = opened(await submit(env, { prompt: PROMPT }, { files: { more: [png(1600, 1067)] }, seen: { more: [DARK] } }));
+    assert.equal(read(env, slug).photos.picked, true);
+    assert.ok((await (await get(env, `/done/${slug}`, { cookie })).text()).includes("你沒有指定封面"));
+  });
+
+  it("讀不到內容的照片（還在雲端）：說出是哪一張，不會默默少一張", async () => {
+    const env = envOf();
+    const response = await submit(env, { prompt: PROMPT }, { files: { cover: Buffer.alloc(0) } });
+    assert.equal(response.status, 400);
+    assert.match(await response.text(), /封面照片（[^）]+）是空的/);
+    empty(env);
+  });
+
+  it("塞很多個小欄位：拆表單之前就擋掉", async () => {
+    const env = envOf();
+    const form = new FormData();
+    form.append("prompt", PROMPT);
+    for (let index = 0; index < 60; index += 1) form.append("x", "");
+    const response = await act(env, "/", form);
+    assert.equal(response.status, 400);
     empty(env);
   });
 });
@@ -533,7 +584,7 @@ describe("修改表單與說明", () => {
     const old = { template: "food", name: "店", hero: { headline: ["標題"] }, look: compose("food", "舊").look, palette: compose("food", "舊").palette, photos: { hero: `upload:${ID(1)}`, story: "", gallery: [] } };
     const content = normalize(old);
     assert.deepEqual([content.look, content.palette], [old.look, old.palette]);
-    assert.deepEqual(content.photos, { hero: `upload:${ID(1)}`, story: "", gallery: [], logo: "", logoLook: "", focus: {} });
+    assert.deepEqual(content.photos, { hero: `upload:${ID(1)}`, story: "", gallery: [], logo: "", logoLook: "", focus: {}, shape: {}, picked: false });
     assert.ok(PHOTOS_PER_SITE >= 6 && AXIS_IDS.length === 11);
   });
 });

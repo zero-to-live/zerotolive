@@ -239,6 +239,7 @@ export const CREATE_JS = `(function () {
   var words = form.querySelector('textarea[name="prompt"]');
   var status = form.querySelector("[data-status]");
   var sending = false;
+  var MORE_LIMIT = ${MORE_MAX};
   var slots = ["logo", "cover", "more"].map(function (name) { return form.querySelector('input[name="' + name + '"]'); });
   // 每一個檔案處理好的結果，重選同一張不用再算一次。
   var cache = new Map();
@@ -258,29 +259,61 @@ export const CREATE_JS = `(function () {
     return cache.get(key);
   }
 
-  function say(input, text) {
+  // soft：只是告訴他，不擋送出。
+  function say(input, text, soft) {
     form.querySelector('[data-say="' + input.name + '"]').textContent = text;
-    input.setCustomValidity(text);
+    input.setCustomValidity(soft ? "" : text);
   }
-  function show(input) {
+  // 其他照片可以分幾次選：新選的接在原本的後面，同一張不重複，超過的不收。
+  var kept = [];
+  function merge(input) {
+    if (input.name !== "more") return "";
+    var all = kept.slice();
+    Array.prototype.slice.call(input.files).forEach(function (file) {
+      if (!all.some(function (one) { return one.name === file.name && one.size === file.size && one.lastModified === file.lastModified; })) all.push(file);
+    });
+    var over = all.length - MORE_LIMIT;
+    kept = all.slice(0, MORE_LIMIT);
+    put(input, kept);
+    return over > 0 ? "這裡最多放 " + MORE_LIMIT + " 張，後面的 " + over + " 張沒有放進來。" : "";
+  }
+  function drop(input, index) {
+    var left = Array.prototype.slice.call(input.files).filter(function (file, at) { return at !== index; });
+    if (input.name === "more") kept = left;
+    put(input, left);
+    show(input, "");
+    input.focus();
+  }
+  function show(input, message) {
     var files = Array.prototype.slice.call(input.files);
     var box = form.querySelector('[data-thumbs="' + input.name + '"]');
-    say(input, input.name === "more" && files.length > ${MORE_MAX} ? "這裡最多放 ${MORE_MAX} 張，你選了 " + files.length + " 張，請重新選。" : "");
+    say(input, message || "", true);
     box.textContent = "";
     if (files.length > (input.name === "more" ? ${MORE_MAX} : 1)) return;
     Promise.all(files.map(function (file) { return prepare(file, input.name === "logo"); })).then(function (done) {
       if (!done.every(function (one, index) { return input.files[index] === files[index]; }) || input.files.length !== files.length) return;
       box.textContent = "";
       done.forEach(function (one, index) {
-        if (one.thumb) { one.thumb.setAttribute("role", "img"); one.thumb.setAttribute("aria-label", files[index].name); box.appendChild(one.thumb); }
-        else say(input, "「" + files[index].name + "」打不開，請換一張 JPEG、PNG 或 WebP（iPhone 的 HEIC 要先轉成 JPEG）。");
+        if (one.thumb) {
+          one.thumb.setAttribute("role", "img");
+          one.thumb.setAttribute("aria-label", files[index].name);
+          var item = document.createElement("span"), cross = document.createElement("button");
+          item.className = "thumb";
+          cross.type = "button";
+          cross.setAttribute("aria-label", "拿掉「" + files[index].name + "」");
+          cross.addEventListener("click", function () { drop(input, index); });
+          item.appendChild(one.thumb);
+          item.appendChild(cross);
+          box.appendChild(item);
+        }
+        else say(input, "「" + files[index].name + "」打不開，請換一張 JPEG、PNG 或 WebP（iPhone 的 HEIC 照片：在手機上把照片截圖，再選那張截圖）。");
       });
     });
   }
   if (words) words.addEventListener("input", function () { words.setCustomValidity(""); });
   slots.forEach(function (input) {
-    input.addEventListener("change", function () { show(input); });
-    if (input.files.length) show(input);
+    input.addEventListener("change", function () { show(input, merge(input)); });
+    if (input.files.length) show(input, merge(input));
   });
 
   form.addEventListener("submit", function (event) {
@@ -313,6 +346,8 @@ export const CREATE_JS = `(function () {
     button.disabled = false;
     button.textContent = label;
     status.textContent = "";
+    // 按上一頁回來：檔案還在，小圖要重新畫。
+    slots.forEach(function (input) { if (input.files.length) { if (input.name === "more") kept = []; show(input, merge(input)); } });
   });
 })();
 `;

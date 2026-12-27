@@ -45,7 +45,7 @@ describe("模型的回答只剩清單裡的值", () => {
 describe("readPictures()", () => {
   it("沒有接 AI：什麼都不做", async () => {
     const shots = [shot()];
-    assert.deepEqual(await readPictures({}, shots), { asked: 0, read: 0, neurons: 0, reasons: [] });
+    assert.deepEqual(await readPictures({}, shots), { asked: 0, read: 0, neurons: 0, usd: 0, reasons: [] });
     assert.equal(shots[0].vision, null);
   });
 
@@ -149,7 +149,7 @@ describe("看圖的結果 → 網站", () => {
     const run = async (files, photo = png(900, 700)) => {
       const AI = fakeAI({ look: () => answer(GOOD) });
       assert.equal((await submit({ AI, DB: fakeDB(), BASE_DOMAIN: "sites.test" }, { prompt: "阿明的店" }, { small: files, photo })).status, 303);
-      return AI.calls.filter(({ input }) => isPicture(input)).map(({ input }) => input.messages[0].content[0].image_url.url);
+      return AI.calls.filter(({ input }) => isPicture(input)).map(({ input }) => input.image ?? input.messages[0].content[0].image_url.url);
     };
     const mini = png(64, 48);
     const url = (bytes) => `data:image/png;base64,${bytes.toString("base64")}`;
