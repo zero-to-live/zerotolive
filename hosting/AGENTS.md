@@ -76,17 +76,18 @@
 
 示意照片的規則：
 
-- 現在六張都是真的照片（`food-1`–`3`、`service-1`–`3`，Unsplash License），每一列都是 `kind: "photo"`。
+- 清單裡都是真的照片（Unsplash License），每一列都是 `kind: "photo"`；代號是 `<行業>-<號碼>`（`noodle-1`、`salon-2`）。
 - 授權必須允許商用、不必標示出處、可以放在自己的空間（不可以直接連別人的網址）。來源（照片頁的網址）、作者、授權、下載日期記在 `src/stock.js` 那一列（`source`、`author`、`license`、`downloaded`）；查不到來源的不放。
 - 畫面裡不可以有認得出來的人、商標或別家店的招牌。主體放中間：同一張會被裁成直的與橫的，四邊都可能被切掉。
 - 每一張示意照片在網站上都帶「示意圖」標籤（`src/site/parts.js` 的 `photo()` 自動加），不可以拿掉，免得訪客以為是這家店的實際商品。
 - 只能放在封面（`hero`）與故事（`story`），而且只能用在 `templates` 列出的版型。**品項、相簿、個人作品版型一律不放示意照片**（會被當成實際商品或本人的作品）。
-- 生成時由 `src/generate.js` 的 `defaultPhotos()` 決定：餐飲與服務業（包含對不到範例時）放 `<版型>-1` 當封面、`<版型>-2` 放故事旁邊。AI 不能選照片。
+- 生成時由 `src/stock.js` 的 `stockFor()` 決定：看客戶那段話最先提到哪一行（`TRADES`），從那一行的照片裡挑封面與故事各一張；看不出是哪一行就用 `GENERAL`（只能放看不出行業的照片）。同一段話永遠挑到同樣的照片。AI 不能選照片。
 - 畫面只放 `kind: "photo"` 的（`src/site/parts.js` 的 `source()`）；其他的 `kind`（例如暫時色塊用的 `placeholder`）當作沒有照片，完成頁也不列。不要再放 `placeholder` 進清單。
 - 加一張（步驟也寫在 `src/stock.js` 開頭）：
   1. 檔案放 `public/_z/stock/<代號>.jpg`：JPEG，長邊 1600 像素左右，250 KB 以內（盡量 200 KB 以下），重新存檔拿掉 EXIF 等附加資料。
   2. 在 `STOCK` 加一列：`templates`（只能是 `food`、`service`）、`alt`、`width`／`height`（檔案實際的像素）、`kind: "photo"`、`source`、`author`、`license`、`downloaded`。
-  3. 換照片時用新的代號，不要覆蓋舊檔（瀏覽器會把檔案留一個星期，`public/_headers`）。生成時只會自動放 `-1` 與 `-2`；其他代號只是備用。
+  3. 換照片時用新的代號，不要覆蓋舊檔（瀏覽器會把檔案留一個星期，`public/_headers`）。
+  4. 要自動放上網站，把代號加進 `TRADES` 的那一行；沒加的只是備用。
 - 建立者可以在完成頁把示意照片拿掉；拿掉後不會再自己放回來（只在生成的那一刻放一次）。
 
 上傳與拿掉的規則（`src/photos.js`、`src/images.js`，上限在 `src/limits.js` 與 `src/images.js`）：

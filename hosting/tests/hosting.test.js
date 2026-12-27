@@ -17,7 +17,7 @@ import { AXES, AXIS_IDS, compose, defaultLook, describe as describeLook, LEGACY,
 import { PALETTE_IDS, THEME } from "../src/palettes.js";
 import { siteCssFor, siteCssPath } from "../src/site-css.js";
 import { siteBody } from "../src/site-html.js";
-import { STOCK } from "../src/stock.js";
+import { STOCK, stockFor, stockIds } from "../src/stock.js";
 
 // 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
 const NO_LOGO = { logo: "", logoLook: "", focus: {} };
@@ -35,7 +35,7 @@ let data;
 // 測試用 Host 標頭假裝成不同網域，所以不用 fetch（它不允許改 Host）。
 function send(host, path = "/", { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const call = request({ host: "127.0.0.1", port: PORT, path, method, headers: { host, ...headers } }, (response) => {
+    const call = request({ host: "127.0.0.1", port: PORT, path, method, agent: false, headers: { host, ...headers } }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () =>
@@ -158,6 +158,11 @@ const PROMPTS = {
   portfolio: "我是林予安，接案插畫師",
   none: "阿明的店，賣很多東西",
 };
+
+// 生成時自動放的示意照片依行業挑（src/stock.js 的 stockFor()），換照片時測試不用跟著改。
+// STOCK_OF.<行業>.hero／story 是內容裡的代號（stock:…），fileOf() 是網站上的網址。
+const STOCK_OF = Object.fromEntries(await Promise.all(Object.entries(PROMPTS).map(async ([key, prompt]) => [key, (await generate({}, { prompt })).content.photos])));
+const fileOf = (ref) => `/_z/stock/${ref.slice(6)}.jpg`;
 const REMINDER = "聯絡方式（電話、LINE 或 IG）";
 // 完成頁緊接在標題下面的說明：內容是模擬的時候才有。
 const TRIAL = "試用版：AI 還沒接上。現在網站上的店名和文案是事先寫好的範例，不是照你寫的話產生的。";
@@ -227,8 +232,8 @@ describe("說一兩句話就拿到網站", () => {
     assert.ok(site.includes("<title>小巷咖啡｜台南巷子裡的手沖咖啡與自家烘焙</title>"));
     assert.match(site, h1(["轉進巷子，", "慢慢喝一杯。"]));
     // 第一個畫面與故事旁邊各有一張內建的示意照片，都帶「示意圖」標籤。
-    assert.deepEqual(srcs(part(site, "hero")), ["/_z/stock/food-1.jpg"]);
-    assert.deepEqual(srcs(part(site, "story")), ["/_z/stock/food-2.jpg"]);
+    assert.deepEqual(srcs(part(site, "hero")), [fileOf(STOCK_OF.food.hero)]);
+    assert.deepEqual(srcs(part(site, "story")), [fileOf(STOCK_OF.food.story)]);
     assert.equal(count(site, STOCK_TAG), 2);
     assert.equal(count(site, "<img "), 2);
     // 品項與相簿不放示意照片。
@@ -254,8 +259,8 @@ describe("說一兩句話就拿到網站", () => {
     const { look } = await chosen(PROMPTS.service);
     assert.ok(site.includes(await shell("service", PROMPTS.service)));
     assert.ok(site.includes("晨光居家清潔"));
-    assert.deepEqual(srcs(part(site, "hero")), ["/_z/stock/service-1.jpg"]);
-    assert.deepEqual(srcs(part(site, "story")), ["/_z/stock/service-2.jpg"]);
+    assert.deepEqual(srcs(part(site, "hero")), [fileOf(STOCK_OF.service.hero)]);
+    assert.deepEqual(srcs(part(site, "story")), [fileOf(STOCK_OF.service.story)]);
     assert.equal(count(site, STOCK_TAG), 2);
     assert.deepEqual(srcs(part(site, "items")), []);
     assert.equal(count(part(site, "items"), "<h3"), 3);
@@ -306,7 +311,7 @@ describe("說一兩句話就拿到網站", () => {
     assert.ok(site.includes(`<p class="lead">${PROMPTS.none}</p>`));
     for (const id of ["features", "items", "story", "contact"]) assert.ok(!section(site, id), id);
     // 對不到範例時用服務業版型，主視覺一樣是示意照片；沒有故事區塊，所以只有一張。
-    assert.deepEqual(srcs(site).filter((src) => src !== "/_z/icon.svg"), ["/_z/stock/service-1.jpg"]);
+    assert.deepEqual(srcs(site).filter((src) => src !== "/_z/icon.svg"), [fileOf(STOCK_OF.none.hero)]);
     assert.equal(count(site, STOCK_TAG), 1);
     assert.ok(!site.includes('class="buttons"'));
     assert.deepEqual(missing(done), [REMINDER, "服務或產品", "關於你的介紹"]);
@@ -612,7 +617,7 @@ describe("客戶填的內容只會變成文字", () => {
     assert.doesNotMatch(ownerDone(done), hostile);
     assert.doesNotMatch(guest, hostile);
     assert.doesNotMatch(site.replace(/<img src="\/_z\/stock\/[a-z0-9-]+\.jpg" /g, ""), hostile);
-    assert.deepEqual(srcs(site), ["/_z/stock/service-1.jpg"]);
+    assert.deepEqual(srcs(site), [fileOf(STOCK_OF.none.hero)]);
     assert.ok(done.includes("「&lt;script&gt;alert(1)」"));
     assert.ok(site.includes("<title>&lt;script&gt;alert(1)</title>"));
     assert.match(site, h1(["&lt;script&gt;alert\\(1\\)"]));
@@ -639,7 +644,7 @@ describe("客戶填的內容只會變成文字", () => {
       for (const link of links) assert.match(link, FIXED);
       // 圖片只有內建的示意照片，客戶寫的 src=x 只是文字。
       assert.ok(srcs(site).length >= 1);
-      for (const src of srcs(site)) assert.match(src, /^\/_z\/stock\/(food|service)-[12]\.jpg$/);
+      for (const src of srcs(site)) assert.match(src, /^\/_z\/stock\/[a-z]+-\d\.jpg$/);
     }
   });
 
@@ -1440,8 +1445,8 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
 
   it("餐飲：生成時是示意照片；上傳封面後換成自己的照片，沒有「示意圖」標籤，其他位置不變", async () => {
     const site = await create({ prompt: PROMPTS.food });
-    assert.deepEqual(stored(site.slug).photos, { hero: "stock:food-1", story: "stock:food-2", gallery: [], ...NO_LOGO });
-    assert.deepEqual(srcs(part(site.site, "hero")), ["/_z/stock/food-1.jpg"]);
+    assert.deepEqual(stored(site.slug).photos, STOCK_OF.food);
+    assert.deepEqual(srcs(part(site.site, "hero")), [fileOf(STOCK_OF.food.hero)]);
     assert.ok(part(site.site, "hero").includes(STOCK_TAG));
 
     const response = await upload(site, "hero", files.hero);
@@ -1455,9 +1460,9 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     assert.deepEqual(srcs(hero), [`/_z/photo/${id}`]);
     assert.match(hero, new RegExp(`<figure class="photo[a-z -]*"><img src="/_z/photo/${id}" alt="小巷咖啡的照片" width="\\d+" height="\\d+" fetchpriority="high" decoding="async"></figure>`));
     assert.doesNotMatch(hero, /示意圖|stock/);
-    assert.ok(!html.includes("/_z/stock/food-1.jpg"));
+    assert.ok(!html.includes(fileOf(STOCK_OF.food.hero)));
     // 故事旁邊還是示意照片，標籤還在；整頁剩一個標籤。
-    assert.deepEqual(srcs(part(html, "story")), ["/_z/stock/food-2.jpg"]);
+    assert.deepEqual(srcs(part(html, "story")), [fileOf(STOCK_OF.food.story)]);
     assert.ok(part(html, "story").includes(STOCK_TAG));
     assert.equal(count(html, "示意圖"), 1);
     // 完成頁告訴建立者封面已經有照片。
@@ -1533,7 +1538,7 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     assert.deepEqual(srcs(part(html, "items")), [`/_z/photo/${idOf(content.items.list[0].photo)}`]);
     assert.equal(count(part(html, "items"), "<figure"), 1);
     // 只剩故事旁邊那一張示意照片。
-    assert.deepEqual(srcs(part(html, "story")), ["/_z/stock/service-2.jpg"]);
+    assert.deepEqual(srcs(part(html, "story")), [fileOf(STOCK_OF.service.story)]);
     assert.equal(count(html, "示意圖"), 1);
   });
 
@@ -1729,14 +1734,14 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     const first = stored(site.slug);
     const gallery = idOf(first.photos.gallery[0]);
     const item = idOf(first.items.list[1].photo);
-    assert.deepEqual(first.photos, { hero: "stock:food-1", story: "stock:food-2", gallery: [`upload:${gallery}`], ...NO_LOGO });
+    assert.deepEqual(first.photos, { ...STOCK_OF.food, gallery: [`upload:${gallery}`] });
     assert.ok(section(await visit(site), "gallery"));
 
     // 完成頁列出四張，各有一顆「拿掉」，也說明存檔前會移除哪些資訊。
     const done = ownerDone((await send(BASE, `/done/${site.slug}`, { headers: { cookie: site.cookie } })).text);
     assert.equal(count(done, `action="/done/${site.slug}/photo/remove"`), 4);
     assert.equal(count(done, '<button type="submit">拿掉</button>'), 4);
-    for (const [slot, ref] of [["hero", "stock:food-1"], ["story", "stock:food-2"], ["gallery-0", `upload:${gallery}`], ["item-1", `upload:${item}`]]) {
+    for (const [slot, ref] of [["hero", STOCK_OF.food.hero], ["story", STOCK_OF.food.story], ["gallery-0", `upload:${gallery}`], ["item-1", `upload:${item}`]]) {
       assert.ok(done.includes(`<input type="hidden" name="slot" value="${slot}"><input type="hidden" name="was" value="${ref}">`), slot);
     }
     assert.ok(done.includes("存檔前會移除拍攝地點、裝置等隱藏資訊"));
@@ -1756,15 +1761,15 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     assert.equal((await send(`${site.slug}.${BASE}`, `/_z/photo/${item}`)).status, 200);
 
     // 拿掉封面的示意照片：第一個畫面沒有照片也沒有空框，故事旁邊那一張不變。
-    assert.equal((await remove(site, "hero", { was: "stock:food-1" })).status, 303);
+    assert.equal((await remove(site, "hero", { was: STOCK_OF.food.hero })).status, 303);
     assert.equal(stored(site.slug).photos.hero, "");
     html = await visit(site);
     assert.deepEqual(srcs(part(html, "hero")), []);
     assert.doesNotMatch(part(html, "hero"), /<img|<figure|示意圖|has-photo/);
-    assert.deepEqual(srcs(part(html, "story")), ["/_z/stock/food-2.jpg"]);
+    assert.deepEqual(srcs(part(html, "story")), [fileOf(STOCK_OF.food.story)]);
     assert.equal(count(html, "示意圖"), 1);
     // 示意照片的檔案是共用的，當然還在。
-    assert.equal((await send(`${site.slug}.${BASE}`, "/_z/stock/food-1.jpg")).status, 200);
+    assert.equal((await send(`${site.slug}.${BASE}`, fileOf(STOCK_OF.food.hero))).status, 200);
 
     // 之後再上傳、再拿掉別的位置，封面都不會自己放回示意照片。
     assert.equal((await upload(site, "gallery", files.hero)).status, 303);
@@ -1772,11 +1777,11 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     assert.equal((await remove(site, "item-1")).status, 303);
     const last = stored(site.slug);
     assert.equal(last.photos.hero, "");
-    assert.equal(last.photos.story, "stock:food-2");
+    assert.equal(last.photos.story, STOCK_OF.food.story);
     assert.equal(last.items.list[1].photo, "");
     html = await visit(site);
     assert.deepEqual(srcs(part(html, "hero")), []);
-    assert.ok(!html.includes("/_z/stock/food-1.jpg"));
+    assert.ok(!html.includes(fileOf(STOCK_OF.food.hero)));
     // 剛拿掉的那一張還留著（上一版用得到），更早拿掉的已經刪了。
     assert.deepEqual(rows(site.slug), [idOf(last.photos.gallery[0]), item].sort());
     assert.ok(!rows(site.slug).includes(gallery));
@@ -1785,7 +1790,7 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     assert.ok(!after.includes('name="slot" value="hero"'));
 
     // 已經拿掉的再拿一次、代號對不上（舊的分頁）：400，網站不變。
-    for (const [slot, was] of [["hero", undefined], ["hero", "stock:food-1"], ["story", "stock:food-1"], ["gallery-0", `upload:${gallery}`], ["gallery-5", undefined], ["nope", undefined]]) {
+    for (const [slot, was] of [["hero", undefined], ["hero", STOCK_OF.food.hero], ["story", STOCK_OF.food.hero], ["gallery-0", `upload:${gallery}`], ["gallery-5", undefined], ["nope", undefined]]) {
       const stale = await remove(site, slot, { was });
       assert.equal(stale.status, 400, `${slot} ${was}`);
       assert.ok(stale.text.includes("找不到要拿掉的照片"), slot);
@@ -1825,14 +1830,14 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     }
     // 自己的 Cookie 拿不掉別人的照片。
     assert.equal((await remove(other, "hero", { cookie: site.cookie })).status, 403);
-    assert.deepEqual(stored(other.slug).photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO });
+    assert.deepEqual(stored(other.slug).photos, STOCK_OF.service);
 
     assert.deepEqual(stored(site.slug), before);
     assert.equal(versions(), count0);
     assert.deepEqual(rows(site.slug), [id]);
     assert.equal((await send(`${site.slug}.${BASE}`, `/_z/photo/${id}`)).status, 200);
     const html = await visit(site);
-    assert.deepEqual(srcs(part(html, "hero")), ["/_z/stock/food-1.jpg"]);
+    assert.deepEqual(srcs(part(html, "hero")), [fileOf(STOCK_OF.food.hero)]);
     assert.deepEqual(srcs(part(html, "gallery")), [`/_z/photo/${id}`]);
   });
 
@@ -1849,7 +1854,7 @@ describe("照片：生成 → 上傳 → 客戶的網站", () => {
     const direct = await send(`${site.slug}.${BASE}`, `/done/${site.slug}/photo`, { method: "POST", headers: { ...SAME, cookie: site.cookie, "content-type": `multipart/form-data; boundary=${boundary}`, "content-length": "0" } });
     assert.equal(direct.status, 404);
     assert.deepEqual(stored(site.slug), before);
-    assert.deepEqual(srcs(part(await visit(site), "hero")), ["/_z/stock/food-1.jpg"]);
+    assert.deepEqual(srcs(part(await visit(site), "hero")), [fileOf(STOCK_OF.food.hero)]);
   });
 });
 
@@ -1955,8 +1960,6 @@ describe("內建的示意照片：每一張都是記得住來源的真照片", (
       assert.ok(Array.isArray(entry.templates) && entry.templates.length > 0, id);
       for (const template of entry.templates) assert.ok(template === "food" || template === "service", `${id} ${template}`);
     }
-    // 生成時預設會放的四張都在。
-    for (const id of ["food-1", "food-2", "service-1", "service-2"]) assert.ok(Object.hasOwn(STOCK, id), id);
     // 來源不重複：同一張照片不會登記兩次。
     assert.equal(new Set(Object.values(STOCK).map((entry) => entry.source)).size, Object.keys(STOCK).length);
   });
@@ -1974,33 +1977,74 @@ describe("內建的示意照片：每一張都是記得住來源的真照片", (
       assert.ok(!markers.includes(0xe1), `${id} 有 APP1（EXIF 或 XMP）`);
       // 註解與 Photoshop／IPTC 的段落也沒有。
       assert.ok(!markers.includes(0xfe) && !markers.includes(0xed), id);
-      for (const mark of ["Exif\0\0", "http://ns.adobe.com/xap", "<x:xmpmeta", "GPS"]) assert.ok(!bytes.includes(Buffer.from(mark, "latin1")), `${id} ${mark}`);
+      // 只看影像資料之前的段落：壓縮過的影像裡，三個位元組剛好拼成「GPS」是巧合。
+      const head = bytes.subarray(0, bytes.indexOf(Buffer.from([0xff, 0xda])));
+      for (const mark of ["Exif\0\0", "http://ns.adobe.com/xap", "<x:xmpmeta", "GPS"]) assert.ok(!head.includes(Buffer.from(mark, "latin1")), `${id} ${mark}`);
     }
   });
 });
 
-describe("generate()：預設的示意照片", () => {
-  it("回傳 content、simulated、source；餐飲與服務業（含對不到範例時）放 <版型>-1 與 <版型>-2，個人作品不放", async () => {
-    const EXPECTED = {
-      food: ["sample", { hero: "stock:food-1", story: "stock:food-2", gallery: [], ...NO_LOGO }],
-      service: ["sample", { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO }],
-      portfolio: ["sample", { hero: "", story: "", gallery: [], ...NO_LOGO }],
-      none: ["fallback", { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO }],
-    };
-    for (const [key, [source, photos]] of Object.entries(EXPECTED)) {
-      const result = await generate({}, { prompt: PROMPTS[key] });
-      assert.deepEqual(Object.keys(result), ["content", "simulated", "source"], key);
-      assert.equal(result.source, source, key);
-      assert.equal(result.simulated, true, key);
-      assert.deepEqual(result.content.photos, photos, key);
-      for (const item of result.content.items.list) assert.equal(item.photo, "", key);
+describe("示意照片：依行業挑（stockFor()）", () => {
+  // 每一行可能用到的所有照片：把 pick 從 0 試到 40。
+  const all = (template, words) => {
+    const seen = new Set();
+    for (let pick = 0; pick < 40; pick += 1) for (const ref of Object.values(stockFor(template, words, pick))) if (ref) seen.add(ref.slice(6).replace(/-\d+$/, ""));
+    return [...seen].sort();
+  };
+
+  it("照客戶寫的行業挑，最先提到的那一行優先；不確定的只放看不出行業的", () => {
+    const CASES = [
+      ["food", "巷子裡的手沖咖啡", ["food"]],
+      ["food", "天然酵母麵包，每天現烤", ["bread"]],
+      ["food", "牛肉麵專賣，配蛋糕", ["noodle"]],
+      ["food", "生日蛋糕與甜點，附紅茶", ["cake"]],
+      ["food", "手搖飲料", ["drink"]],
+      ["food", "深夜串燒", ["grill"]],
+      ["food", "便當外送", ["rice"]],
+      ["service", "到府清潔", ["service"]],
+      ["service", "花店", ["flower"]],
+      ["service", "凝膠指甲", ["nail"]],
+      ["service", "社區髮廊", ["salon"]],
+      ["service", "精油按摩", ["spa"]],
+      ["service", "搬家公司", ["move"]],
+      ["service", "水電維修", ["tool"]],
+      ["service", "瑜珈教室", ["yoga"]],
+    ];
+    for (const [template, words, kinds] of CASES) assert.deepEqual(all(template, words), kinds, words);
+    // 不確定是哪一行：不放清潔、客廳那種看得出行業的。
+    for (const words of ["阿明的店", "寵物美容", ""]) assert.deepEqual(stockFor("service", words, 7), stockFor("service", "", 0), words);
+  });
+
+  it("同一段話每次都一樣；同一行的店不會都拿到同一組；封面與故事不是同一張", () => {
+    assert.deepEqual(stockFor("food", "蛋糕", 5), stockFor("food", "蛋糕", 5));
+    const pairs = new Set();
+    for (let pick = 0; pick < 40; pick += 1) {
+      const { hero, story } = stockFor("food", "蛋糕", pick);
+      assert.notEqual(hero, story);
+      pairs.add(`${hero} ${story}`);
     }
-    // 預設用到的照片都在清單上，而且可以用在那個版型；清單裡沒有任何一張可以用在個人作品。
-    for (const id of ["food-1", "food-2", "service-1", "service-2"]) assert.ok(STOCK[id].templates.includes(id.split("-")[0]), id);
+    assert.ok(pairs.size >= 3, String(pairs.size));
+  });
+
+  it("挑得到的每一張都在清單上，而且可以用在那個版型；個人作品與不認得的版型不放", () => {
+    for (const { template, id } of stockIds()) assert.ok(Object.hasOwn(STOCK, id) && STOCK[id].templates.includes(template), `${template} ${id}`);
+    for (const template of ["portfolio", "nope", "__proto__"]) assert.deepEqual(stockFor(template, "蛋糕", 1), { hero: "", story: "" });
     for (const [id, entry] of Object.entries(STOCK)) {
       assert.match(id, /^[a-z0-9-]+$/);
       assert.ok(Array.isArray(entry.templates) && entry.templates.length > 0 && !entry.templates.includes("portfolio"), id);
       for (const template of entry.templates) assert.ok(Object.hasOwn(TEMPLATES, template), id);
+    }
+  });
+
+  it("generate()：回傳 content、simulated、source；個人作品與品項不放示意照片", async () => {
+    for (const [key, source] of Object.entries({ food: "sample", service: "sample", portfolio: "sample", none: "fallback" })) {
+      const result = await generate({}, { prompt: PROMPTS[key] });
+      assert.deepEqual(Object.keys(result), ["content", "simulated", "source"], key);
+      assert.equal(result.source, source, key);
+      assert.equal(result.simulated, true, key);
+      if (key === "portfolio") assert.deepEqual(result.content.photos, { hero: "", story: "", gallery: [], ...NO_LOGO });
+      else assert.match(result.content.photos.hero, /^stock:/, key);
+      for (const item of result.content.items.list) assert.equal(item.photo, "", key);
     }
   });
 });
@@ -2357,8 +2401,8 @@ describe("generate()：模擬生成", () => {
   it("範例文案對應的是範例介紹，不是客戶實際寫的話：關鍵字對到就整份拿去用，所以一定標成模擬", async () => {
     const a = await generate({}, { prompt: "阿嬤的麵店，在基隆賣乾麵" });
     const b = await generate({}, { prompt: PROMPTS.food });
-    // 文案是同一份範例；風格與配色跟著各自那段話走，所以兩家店長得不一樣。
-    const plain = ({ content: { look, palette, ...rest }, ...other }) => ({ ...other, content: rest });
+    // 文案是同一份範例；風格、配色與示意照片跟著各自那段話走，所以兩家店長得不一樣。
+    const plain = ({ content: { look, palette, photos, ...rest }, ...other }) => ({ ...other, content: rest });
     assert.deepEqual(plain(a), plain(b));
     assert.deepEqual({ look: a.content.look, palette: a.content.palette }, compose("food", "阿嬤的麵店，在基隆賣乾麵", { photo: true, items: 3 }));
     assert.notEqual(lookKey("food", a.content.look, a.content.palette), lookKey("food", b.content.look, b.content.palette));

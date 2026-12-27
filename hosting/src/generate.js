@@ -1,7 +1,7 @@
 import { generateWithAI } from "./ai.js";
 import { normalize, TEMPLATES } from "./content.js";
-import { STOCK } from "./stock.js";
-import { compose, defaultLook, valid } from "./look.js";
+import { stockFor } from "./stock.js";
+import { compose, defaultLook, hash, valid } from "./look.js";
 import { lookFacts, placePictures } from "./seen.js";
 import { hintsFrom } from "./vision.js";
 
@@ -152,10 +152,12 @@ const cut = (value, max) => [...value].slice(0, max).join("");
 // 沒有對到任何範例時：只用客戶自己寫的字，不多寫任何東西。聯絡方式由 generate() 統一處理。
 export const deriveName = (prompt) => cut(prompt.split(/[，,。.！!？?\s]/)[0], 16) || "我的網站";
 
+const EATING = /餐|吃|飯(?!店)|麵|鍋(?!爐)|便當|蛋糕|甜點|飲料|咖啡|茶(?!几)|雞排|炸物|壽司|粥|小吃|滷味|熱炒|燒烤|串燒|冰品/;
 export function fallback(prompt) {
   const name = deriveName(prompt);
   return {
-    template: "service",
+    // 版型只看得出「是不是賣吃的」，其他都用服務業。
+    template: EATING.test(prompt) ? "food" : "service",
     name,
     tagline: "",
     hero: { headline: [name], lead: cut(prompt, 90) },
@@ -172,17 +174,6 @@ const PLACE_LABELS = {
 
 // 資訊列最多幾列，和 src/content.js 的 normalize() 一樣（測試會對）。
 export const INFO_MAX = 6;
-
-// 預設的示意照片：餐飲與服務業放「<版型>-1」當主視覺、「<版型>-2」放在故事旁邊，清單裡有才放。
-// 個人作品不放（訪客會以為那是本人的作品）。照片永遠由這裡決定，AI 不能選。
-function defaultPhotos(template) {
-  if (template === "portfolio") return {};
-  const pick = (number) => {
-    const id = `${template}-${number}`;
-    return Object.hasOwn(STOCK, id) && STOCK[id].templates.includes(template) ? `stock:${id}` : "";
-  };
-  return { hero: pick(1), story: pick(2) };
-}
 
 // 回傳 { content, simulated, source }，AI 那條路另外有 reason（失敗時）與 ai（模型、用量，給評測看）。
 // - source："ai" 是 AI 依客戶的話寫的；"sample" 是模擬用的範例；"fallback" 是只用客戶自己寫的字。
@@ -237,7 +228,8 @@ export async function generate(env, { prompt, contact = "", address = "", hours 
   // 客戶放了自己的照片（不含 Logo）就全部用他的，不再放示意照片：別人的照片混在裡面，訪客分不出來，顏色也不搭。
   const placed = placePictures(shots, template);
   const mine = placed.hero || placed.story || placed.gallery.length;
-  const photos = mine ? placed : { ...placed, ...defaultPhotos(template) };
+  // 沒有自己的照片才放示意照片：依客戶寫的行業挑（src/stock.js），不是 AI 選的。個人作品不放（訪客會以為那是本人的作品）。
+  const photos = mine ? placed : { ...placed, ...stockFor(template, prompt, hash(`示意照片｜${prompt}`)) };
   // 樣子與配色由客戶的照片（量到的顏色、明暗……）和他自己寫的那段話決定，不是範例或 AI 選的；
   // 也看這份內容有什麼（封面有沒有照片、品項有幾個），需要它的排法在不夠的時候不會被選到。
   // 沒有照片時只看那段話；AI 選的配色和這個樣子搭得起來才留著。

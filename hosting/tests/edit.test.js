@@ -30,7 +30,7 @@ const photos = {};
 
 function send(host, path = "/", { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const call = request({ host: "127.0.0.1", port: PORT, path, method, headers: { host, ...headers } }, (response) => {
+    const call = request({ host: "127.0.0.1", port: PORT, path, method, agent: false, headers: { host, ...headers } }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks), text: Buffer.concat(chunks).toString("utf8") }));

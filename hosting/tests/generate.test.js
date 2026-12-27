@@ -24,12 +24,14 @@ import { normalize, palettesOf, TEMPLATES } from "../src/content.js";
 import { fallback, generate, INFO_MAX, RULES, samples } from "../src/generate.js";
 import { contactLike, makeSource, simplifiedChars, violations } from "../src/grounding.js";
 import { ICONS } from "../src/icons.js";
-import { STOCK } from "../src/stock.js";
-import { compose } from "../src/look.js";
+import { stockFor } from "../src/stock.js";
+import { compose, hash } from "../src/look.js";
 import { PALETTE_IDS } from "../src/palettes.js";
 
 // 沒有 Logo、照片沒有量過對焦的位置時，內容裡 photos 的另外三格。
 const NO_LOGO = { logo: "", logoLook: "", focus: {} };
+// 這段話自動放的示意照片（src/generate.js 用同一個算法）。
+const stockOf = (template, prompt) => ({ ...stockFor(template, prompt, hash(`示意照片｜${prompt}`)), gallery: [], ...NO_LOGO });
 
 // 假的 Workers AI：replies 依序回應，每一項可以是字串、物件、Error，或 (model, input) => 其中一種。
 function fakeAI(...replies) {
@@ -204,7 +206,7 @@ describe("generate()：有 env.AI 時呼叫 AI", () => {
     assert.equal(AI.calls.length, 2);
     assert.deepEqual(AI.calls.map(({ model }) => model), [MODELS.primary.id, MODELS.fallback.id]);
     assert.deepEqual([result.source, result.simulated, result.reason], ["fallback", true, "invalid"]);
-    assert.deepEqual(result.content, normalize({ ...fallback(PROMPT), ...compose("service", PROMPT, { photo: true, items: 0 }), info: [{ label: "聯絡方式", value: "0912-345-678" }], missing: fallback(PROMPT).missing, photos: { hero: "stock:service-1", story: "stock:service-2" } }));
+    assert.deepEqual(result.content, normalize({ ...fallback(PROMPT), ...compose(fallback(PROMPT).template, PROMPT, { photo: true, items: 0 }), info: [{ label: "聯絡方式", value: "0912-345-678" }], missing: fallback(PROMPT).missing, photos: stockOf(fallback(PROMPT).template, PROMPT) }));
     // 範例（小巷咖啡）絕對不會出現在 AI 那條路。
     assert.ok(!JSON.stringify(result.content).includes("小巷咖啡"));
 
@@ -391,7 +393,7 @@ describe("不相信模型：客戶沒寫過的事實都拿掉", () => {
     assert.deepEqual({ look: content.look, palette: content.palette }, compose("service", PROMPT, { photo: Boolean(content.photos.hero), items: content.items.list.length }));
     // 名稱夾了別的字，對不到客戶寫的話，改用第一句。
     assert.equal(content.name, "阿明雞排");
-    assert.deepEqual(content.photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO });
+    assert.deepEqual(content.photos, stockOf("service", PROMPT));
     assert.deepEqual(content.items.list.map(({ name, icon, photo, tags }) => ({ name, icon, photo, tags })), [{ name: "雞排", icon: "", photo: "", tags: [] }]);
     assert.equal(content.story.text, "雞排 甜不辣");
     assert.deepEqual(content.info, []);
@@ -505,22 +507,21 @@ describe("不相信模型：客戶沒寫過的事實都拿掉", () => {
 });
 
 describe("generate()：預設的示意照片與模擬", () => {
-  it("餐飲與服務業放 <版型>-1 與 <版型>-2，個人作品不放；三條路都一樣", async () => {
+  it("依客戶寫的行業挑，個人作品不放；三條路都一樣", async () => {
     const food = await generate({}, { prompt: "巷子裡的咖啡店" });
     const service = await generate({}, { prompt: "到府居家清潔" });
     const portfolio = await generate({}, { prompt: "我是接案插畫師" });
     const none = await generate({}, { prompt: "阿明的店" });
     assert.deepEqual([food.source, service.source, portfolio.source, none.source], ["sample", "sample", "sample", "fallback"]);
     for (const result of [food, service, portfolio, none]) assert.equal(result.simulated, true);
-    assert.deepEqual(food.content.photos, { hero: "stock:food-1", story: "stock:food-2", gallery: [], ...NO_LOGO });
-    assert.deepEqual(service.content.photos, { hero: "stock:service-1", story: "stock:service-2", gallery: [], ...NO_LOGO });
+    assert.deepEqual(food.content.photos, stockOf("food", "巷子裡的咖啡店"));
+    assert.deepEqual(service.content.photos, stockOf("service", "到府居家清潔"));
     assert.deepEqual(portfolio.content.photos, { hero: "", story: "", gallery: [], ...NO_LOGO });
-    assert.deepEqual(none.content.photos, service.content.photos);
-    for (const id of ["food-1", "food-2", "service-1", "service-2"]) assert.ok(Object.hasOwn(STOCK, id), id);
+    assert.deepEqual(none.content.photos, stockOf("service", "阿明的店"));
     const ai = await generate({ AI: fakeAI(chat(good({ template: "portfolio", palette: "klein" }))) }, { prompt: PROMPT });
     assert.deepEqual([ai.source, ai.content.photos], ["ai", { hero: "", story: "", gallery: [], ...NO_LOGO }]);
     const aiFood = await generate({ AI: fakeAI(chat(good())) }, { prompt: PROMPT });
-    assert.deepEqual(aiFood.content.photos, food.content.photos);
+    assert.deepEqual(aiFood.content.photos, stockOf("food", PROMPT));
   });
 
   it("沒有 env.AI：和以前一樣是模擬，除了照片以外內容不變", async () => {

@@ -846,7 +846,7 @@ const data = join(work, "state");
 // 測試用 Host 標頭假裝成不同網域，所以不用 fetch（它不允許改 Host）。body 可以是 Buffer，或一個陣列（分段送出，沒有 Content-Length）。
 function send(host, path = "/", { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const call = request({ host: "127.0.0.1", port: PORT, path, method, headers: { host, ...headers } }, (response) => {
+    const call = request({ host: "127.0.0.1", port: PORT, path, method, agent: false, headers: { host, ...headers } }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () => {
