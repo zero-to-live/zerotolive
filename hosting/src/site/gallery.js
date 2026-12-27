@@ -36,10 +36,22 @@ export function rowsOf(shots) {
   return best;
 }
 
+// 只有一張直的或方的：標題在左、照片在右，不然照片旁邊空一大塊。橫的照片夠寬，照原本的放。
+const lone = (shots) => (shots.length === 1 && ratio(shots[0]) < 1.4 ? " one" : "");
+const LONE = (name) => `
+@media (min-width:46.01rem){
+.${name}.one .wrap{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--s4);align-items:start}
+.${name}.one .head{margin-bottom:0}
+.${name}.one li{margin-left:auto}
+}`;
+
 export const VARIANTS = {
   // 三欄，中間那一欄往下錯開；每一張維持自己的形狀。
   stagger: {
-    html: (ctx) => section(ctx, "gallery", "g-stagger", `${title(ctx)}\n${list(galleryShots(ctx, { width: 720, height: 960 }), "shots")}`),
+    html(ctx) {
+      const shots = galleryShots(ctx, { width: 720, height: 960 });
+      return section(ctx, "gallery", "g-stagger", `${title(ctx)}\n${list(shots, "shots")}`, lone(shots));
+    },
     css: `
 .g-stagger .shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25rem;align-items:start}
 .g-stagger .photo{aspect-ratio:var(--ar,1);border-radius:var(--r)}
@@ -56,14 +68,14 @@ export const VARIANTS = {
 .g-stagger .shots li:nth-child(2n){margin-top:1.75rem}
 .g-stagger .shots.count-1{grid-template-columns:minmax(0,1fr)}
 .g-stagger .shots.count-1 li{margin-top:0}
-}`,
+}${LONE("g-stagger")}`,
   },
 
   // 緊貼著排成幾列，同一列一樣高，像相簿的一整頁。
   mosaic: {
     html(ctx) {
       const shots = galleryShots(ctx, { width: 900, height: 900 });
-      return section(ctx, "gallery", "g-mosaic", `${title(ctx)}\n<div class="shots">${rowsOf(shots).map((row) => list(row, "row")).join("")}</div>`);
+      return section(ctx, "gallery", "g-mosaic", `${title(ctx)}\n<div class="shots">${rowsOf(shots).map((row) => list(row, "row")).join("")}</div>`, lone(shots));
     },
     css: `
 .g-mosaic .shots,.g-mosaic .row{display:flex;gap:.375rem}
@@ -74,7 +86,7 @@ export const VARIANTS = {
 .g-mosaic .shots{flex-flow:row wrap}
 .g-mosaic .row{display:contents}
 .g-mosaic li{flex:calc(var(--ar,1) * 10) 1 calc(var(--ar,1) * 10rem)}
-}`,
+}${LONE("g-mosaic")}`,
   },
 
   // 每一張都裱了框、留白邊，大小不一地掛在牆上。
@@ -112,7 +124,7 @@ export const VARIANTS = {
       const cells = shots.filter((shot) => !alone(shot));
       const box = boxFor(cells.length ? cells : shots);
       const inner = shots.map((shot) => (alone(shot) ? item(shot, "alone") : `<li class="ar-${box}${visible(shot, ratioOf(box)) < 0.8 ? " fit" : ""}">${shot.html}</li>`)).join("");
-      return section(ctx, "gallery", "g-grid", `${title(ctx)}\n<ul class="shots count-${shots.length}">${inner}</ul>`);
+      return section(ctx, "gallery", "g-grid", `${title(ctx)}\n<ul class="shots count-${shots.length}">${inner}</ul>`, lone(shots));
     },
     css: `
 .g-grid .shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25rem}
@@ -132,6 +144,6 @@ export const VARIANTS = {
 .g-grid .shots li:first-child:nth-last-child(odd){grid-column:span 2}
 .g-grid .shots li.alone:nth-child(n){grid-column:1/-1}
 .g-grid .shots.count-1{grid-template-columns:minmax(0,1fr)}
-}`,
+}${LONE("g-grid")}`,
   },
 };

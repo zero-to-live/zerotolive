@@ -25,7 +25,9 @@ export async function recordUsage(env, { kind, provider, outcome, neurons = 0, u
 
 // 每天最多花多少美元（OPENAI_DAILY_USD，預設 0.5，最多 20；寫錯就用預設的）。
 export function dailyLimit(env) {
-  const value = Number(env?.OPENAI_DAILY_USD || NaN);
+  // 0 就是完全不花錢；wrangler.jsonc 裡可能寫成數字 0，也可能是文字 "0"。
+  const raw = String(env?.OPENAI_DAILY_USD ?? "").trim();
+  const value = raw ? Number(raw) : NaN;
   return value >= 0 && value <= 20 ? value : 0.5;
 }
 

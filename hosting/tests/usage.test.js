@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { generate } from "../src/generate.js";
 import worker from "../src/index.js";
+import { openaiCost, openaiModel } from "../src/openai.js";
 import { dailyLimit, readUsage, reserve, today } from "../src/usage.js";
 import { readPictures } from "../src/vision.js";
 import { fakeDB, png } from "./fake-d1.js";
@@ -41,6 +42,13 @@ describe("GPT 的每日上限", () => {
     await generate({ AI: down, OPENAI_API_KEY: KEY }, { prompt: PROMPT });
     assert.equal(asked, 0);
     for (const value of [undefined, "", "abc", "-1", "999"]) assert.equal(dailyLimit({ OPENAI_DAILY_USD: value }), 0.5);
+  });
+
+  it("數字 0 也是不花；沒有價格的模型不用；奇怪的用量當成花掉保留的全部", () => {
+    assert.equal(dailyLimit({ OPENAI_DAILY_USD: 0 }), 0);
+    assert.equal(openaiModel({ OPENAI_MODEL: "gpt-6-pro" }), "gpt-6-luna");
+    assert.equal(openaiModel({ OPENAI_MODEL: "constructor" }), "gpt-6-luna");
+    for (const usage of [undefined, {}, { prompt_tokens: -5, completion_tokens: 1 }, { prompt_tokens: 5, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 9 } }]) assert.equal(openaiCost({}, usage), 0.003);
   });
 
   it("用實際花費結算；被拒絕的把保留的還回去；連線斷掉的留著", async () => {

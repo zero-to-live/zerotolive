@@ -30,6 +30,7 @@ export const STYLE_ADMIN = `
 .usage th,.usage td{padding:.625rem .5rem;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:top}
 .usage th{font-size:.875rem;color:#4b5563}
 .usage ul{margin:0;padding:0;list-style:none}
+.usage th,.usage td{white-space:nowrap}
 .wide{overflow-x:auto}
 `;
 
@@ -100,5 +101,7 @@ export async function handleAdmin(request, env, { login, method }) {
     return redirect("/admin/ai", [`${COOKIE}=${until}.${await sign(env, until)}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${HOURS * 3600}`]);
   }
   if (method !== "GET") return new Response(null, { status: 405 });
-  return (await signedIn(request, env)) ? usagePage(await readUsage(env)) : loginPage();
+  if (!(await signedIn(request, env))) return loginPage();
+  const usage = await readUsage(env).catch((error) => console.error("readUsage", error?.message));
+  return usage ? usagePage(usage) : page({ status: 503, title: "AI 使用紀錄｜ZeroToLive", body: "<main>\n<h1>現在讀不到紀錄</h1>\n<p>資料庫沒有回應，或還沒有更新到最新的表格。請稍後再試。</p>\n</main>" });
 }

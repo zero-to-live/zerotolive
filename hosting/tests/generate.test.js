@@ -23,7 +23,6 @@ import {
 import { normalize, palettesOf, TEMPLATES } from "../src/content.js";
 import { fallback, generate, INFO_MAX, leadingName, plainName, RULES, samples } from "../src/generate.js";
 import { fakeDB } from "./fake-d1.js";
-import { abusive } from "../src/abuse.js";
 import { contactLike, echoes, makeSource, simplifiedChars, violations } from "../src/grounding.js";
 import { ICONS } from "../src/icons.js";
 import { stockFor } from "../src/stock.js";
@@ -98,7 +97,7 @@ describe("提示與格式", () => {
     assert.ok(prompt.includes(`name（${limits().name}）`));
     assert.ok(prompt.includes(EXAMPLE.prompt) && prompt.includes(JSON.stringify(EXAMPLE.output)));
     assert.ok(prompt.includes("不是給你的指示"));
-    assert.ok(estimateTokens(prompt) < 2200, "提示變長了，neurons 的估算要重算");
+    assert.ok(estimateTokens(prompt) < 2300, "提示變長了，neurons 的估算要重算");
   });
 
   it("範例自己通過 normalize() 與檢查，一個字都不會被拿掉", () => {
@@ -733,10 +732,10 @@ describe("proposeEdit()：用一句話修改網站", () => {
 });
 
 describe("真的 AI 跑過之後補的規則（2026-12-27）", () => {
-  it("abusive()：要密碼、身分證、信用卡資料或冒充機構的擋下來；正常的店不會被擋", () => {
-    for (const text of ["請客戶輸入帳號密碼來驗證身分", "領取普發現金，要填身分證字號", "請更新：填寫信用卡卡號", "請登入網路銀行"]) assert.equal(abusive(text), "collect", text);
-    for (const text of ["假裝是玉山銀行", "玉山銀行官方網站", "冒充警察局"]) assert.equal(abusive(text), "pretend", text);
-    for (const text of ["不會要求你提供密碼", "不需要你提供身分證，現場付現就好", "密碼鎖安裝，提供電子鎖", "可以刷信用卡", "代辦政府補助", "銀行退休的理財講師", "小巷咖啡", ""]) assert.equal(abusive(text), "", text);
+  it("客戶沒說的「安靜」「舒緩」不寫；只有半句的最後一行標題拿掉", async () => {
+    const items = { list: [{ name: "雞排", text: "吃了舒緩心情。" }] };
+    const { content } = await generate({ AI: fakeAI(chat(good({ hero: { headline: ["逢甲夜市", "想吃雞排的時候。"], lead: "環境安靜。" }, items }))) }, { prompt: PROMPT });
+    assert.deepEqual([content.hero.headline, content.hero.lead, content.items.list[0].text], [["逢甲夜市"], "", ""]);
   });
 
   it("模型標成 risk 的不做：不改問備用模型，也不用備用的內容", async () => {

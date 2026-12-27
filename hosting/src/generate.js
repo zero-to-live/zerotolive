@@ -187,7 +187,7 @@ export function leadingName(prompt) {
   return /^(?:我|想|要|在|幫|做|開|賣|請|這|有|專)/.test(name) || /(?:一間|一家|的(?:公司|店家))/.test(name) ? "" : name;
 }
 // 範例文案裡的店名換成客戶自己寫的：別人的店名不可以出現在他的 Logo 旁邊。
-const rename = (content, name) => JSON.parse(JSON.stringify(content).replaceAll(JSON.stringify(content.name).slice(1, -1), JSON.stringify(name).slice(1, -1)));
+const rename = (content, name) => JSON.parse(JSON.stringify(content).replaceAll(JSON.stringify(content.name).slice(1, -1), () => JSON.stringify(name).slice(1, -1)));
 
 // 回傳 { content, simulated, source }，AI 那條路另外有 reason（失敗時）與 ai（模型、用量，給評測看）。
 // - source："ai" 是 AI 依客戶的話寫的；"sample" 是模擬用的範例；"fallback" 是只用客戶自己寫的字。

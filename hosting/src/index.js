@@ -1,4 +1,4 @@
-import { ABUSE_MESSAGE, abusive } from "./abuse.js";
+import { ABUSE_MESSAGE, abusive, abusiveIn } from "./abuse.js";
 import { ADMIN_PATH, handleAdmin, hasAdmin, STYLE_ADMIN } from "./admin.js";
 import { CREATE_JS } from "./browser.js";
 import { readCreate, readShots as readFiles } from "./create.js";
@@ -71,7 +71,8 @@ async function create(request, env) {
     if (length > max) return again(`${label}最多 ${max} 個字，現在是 ${length} 個字。`, 400);
   }
   // 冒充機構、要訪客交密碼或身分證的網站不做。
-  if (abusive(prompt, contact, address, hours)) return again(ABUSE_MESSAGE, 422);
+  // 每一欄分開看，再接起來看一次（拆在兩欄寫的）。
+  if (abusive(prompt, contact, address, hours, prompt + address + hours, prompt + hours)) return again(ABUSE_MESSAGE, 422);
   const { shots, error, status } = await readFiles(received);
   if (error) return again(`${error}網站還沒有做。`, status);
   if (ai) await readPictures(env, shots);
@@ -79,6 +80,8 @@ async function create(request, env) {
   const { content, source, reason } = await generate(env, { ...filled, shots });
   if (reason === "risk") return again(ABUSE_MESSAGE, 422);
   if (!content) return again("這次沒有做成功，請換個說法再試一次。", 502);
+  // 要公開的內容再看一次：AI 也可能寫出來。
+  if (abusiveIn(content)) return again(ABUSE_MESSAGE, 422);
   const created = await createSite(env, content, shots);
   if (created.error) return again(CREATE_ERRORS[created.error], 503);
   return redirect(`/done/${created.slug}${pages.noteQuery(pages.noteFor(source, reason))}`, [created.claimCookie]);

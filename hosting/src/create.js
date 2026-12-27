@@ -1,7 +1,7 @@
 import { text } from "./content.js";
 import { readBytes, readForm } from "./http.js";
 import { inspect, LOGO_SIDE_MIN } from "./images.js";
-import { CREATE_BODY_MAX, CREATE_BYTES, CREATE_PARTS_MAX, MORE_MAX, PHOTO_MAX, SMALL_MAX } from "./limits.js";
+import { CREATE_BODY_MAX, CREATE_BYTES, CREATE_PARTS_MAX, MORE_MAX, PHOTO_MAX, SMALL_MAX, SMALL_SIDE } from "./limits.js";
 import { newPhotoId, PHOTO_ERRORS } from "./photos.js";
 import { readSeen } from "./seen.js";
 
@@ -15,19 +15,28 @@ const TOO_BIG_BODY = `${TOO_BIG}這次送出的字也沒有留下來，要再寫
 
 // 表單裡有幾個欄位：數分隔線。幾百萬個空的小欄位會讓拆表單花掉很多時間與記憶體，所以拆之前先擋。
 function countParts(body, type) {
-  const boundary = /;\s*boundary=(?:"([^"]{1,70})"|([^\s;]{1,70}))/i.exec(type);
+  // 只收瀏覽器會送的寫法（只有 boundary 一個參數）：我們數的和真正拆表單用的才一定是同一條。
+  const boundary = /^multipart\/form-data;\s*boundary=(?:"([^"\\]{1,70})"|([\w'()+,./:=?-]{1,70}))\s*$/i.exec(type);
   if (!boundary) return Infinity;
   const mark = new TextEncoder().encode(`--${boundary[1] ?? boundary[2]}`);
+  // 對不上時退到「前面已經對上的部分」（KMP），整份只讀一遍；分隔線是一長串 - 也不會變慢。
+  const back = new Uint8Array(mark.length);
+  for (let at = 1, same = 0; at < mark.length; at += 1) {
+    while (same && mark[at] !== mark[same]) same = back[same - 1];
+    if (mark[at] === mark[same]) same += 1;
+    back[at] = same;
+  }
   let count = 0;
-  for (let at = body.indexOf(mark[0]); at !== -1; at = body.indexOf(mark[0], at + 1)) {
-    let same = 1;
-    while (same < mark.length && body[at + same] === mark[same]) same += 1;
+  for (let at = body.indexOf(mark[0]), same = 0; at !== -1 && at < body.length; at += 1) {
+    while (same && body[at] !== mark[same]) same = back[same - 1];
+    if (body[at] === mark[same]) same += 1;
     if (same === mark.length) {
+      same = 0;
       count += 1;
       if (count > CREATE_PARTS_MAX + 1) return count;
     }
   }
-  return count;
+  return count || Infinity;
 }
 
 // 回傳 { data（讀欄位用，get()）, files: { logo: [], cover: [], more: [] }, small: [], seen } 或 { error }。
@@ -92,7 +101,7 @@ export async function readShots({ files, small, seen }) {
   const minis = small.length === shots.length ? small : [];
   for (const [index, shot] of shots.entries()) {
     const mini = minis[index] && minis[index].size <= SMALL_MAX ? inspect(new Uint8Array(await minis[index].arrayBuffer()), 16) : null;
-    if (mini?.ok) shot.small = { type: mini.type, bytes: mini.bytes };
+    if (mini?.ok && Math.max(mini.width, mini.height) <= SMALL_SIDE) shot.small = { type: mini.type, bytes: mini.bytes };
     else if (shot.bytes.length <= SMALL_MAX) shot.small = { type: shot.type, bytes: shot.bytes };
   }
   return { shots };
