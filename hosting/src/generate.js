@@ -195,8 +195,9 @@ const rename = (content, name) => JSON.parse(JSON.stringify(content).replaceAll(
 // - reason（只有 AI 失敗才有）："quota" 當天免費額度用完、"busy" 暫時沒有容量、"invalid" 模型兩次都沒給出能用的內容、"error" 其他錯誤。
 // shots：客戶一起放的照片（src/create.js 收下來的，每一張有 id、role、尺寸、量到的樣子 seen，有接 AI 時還有 vision）。
 //   放哪裡、長什麼樣子由 src/seen.js 決定；這裡只決定「有自己的照片就不放示意照片」。
+// named：介紹是空的、只回答了多問的那幾題時是 false，備用的內容就不從那段字裡猜店名。
 // contact、address、hours 是客戶自己填的（都可以沒有），原樣放進 info，不經過 AI，也絕不由 AI 產生。
-export async function generate(env, { prompt, contact = "", address = "", hours = "", shots = [] }) {
+export async function generate(env, { prompt, contact = "", address = "", hours = "", shots = [], named = true }) {
   let content;
   let source;
   let extra = {};
@@ -205,7 +206,7 @@ export async function generate(env, { prompt, contact = "", address = "", hours 
     const result = await generateWithAI(env, prompt, hints);
     // AI 認出是冒充別人或騙資料：不做，也不改用備用的內容。
     if (result.reason === "risk") return { content: null, simulated: false, source: "blocked", reason: "risk", ai: result.meta };
-    content = result.content ?? fallback(prompt);
+    content = result.content ?? fallback(named ? prompt : "");
     // 文字的 AI 沒有寫成功、客戶也沒寫字：至少版型照看圖的 AI 猜的行業。
     if (!result.content && hints.template) content.template = hints.template;
     if (plainName(content.name) !== content.name) {

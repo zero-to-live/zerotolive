@@ -236,27 +236,48 @@ export const CREATE_JS = `(function () {
   var panel = form.querySelector("[data-ask]");
   var skip = form.querySelector("[data-skip]");
   var asked = form.querySelector('input[name="asked"]');
+  var inputs = Array.prototype.slice.call(panel.querySelectorAll("input"));
+  var shownAt = 0;
+  function reveal() { asked.value = "1"; panel.hidden = false; skip.hidden = false; }
+  function stop(event) { event.preventDefault(); event.stopImmediatePropagation(); }
+  // 畫面剛捲動，連按兩下的第二下會按到新的位置：剛出現的一瞬間不算。
+  function early() { return Date.now() - shownAt < 600; }
   form.addEventListener("submit", function (event) {
+    if (early()) return stop(event);
     var said = form.querySelector('textarea[name="prompt"]').value.trim();
     var photos = Array.prototype.some.call(form.querySelectorAll('input[type="file"]'), function (input) { return input.name !== "small" && input.files.length; });
     if (asked.value || (!said && !photos) || said.replace(/\\s/g, "").length >= Number(panel.dataset.under)) return;
     // 沒有接 AI 又一個字都沒寫：交給下面的檢查去說。
     if (!said && !form.querySelector('input[name="small"]')) return;
-    var rows = Array.prototype.filter.call(panel.querySelectorAll("[data-told]"), function (row) {
-      row.hidden = new RegExp(row.dataset.told).test(said);
+    var open = inputs.filter(function (input) {
+      var row = input.closest("[data-told]");
+      row.hidden = !input.value && new RegExp(row.dataset.told).test(said);
       return !row.hidden;
     });
-    if (!rows.length) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    asked.value = "1";
-    panel.hidden = false;
-    skip.hidden = false;
-    rows[0].querySelector("input").focus();
+    if (!open.length) return;
+    stop(event);
+    reveal();
+    shownAt = Date.now();
+    open[0].focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "start" });
+  });
+  // 在答案裡按 Enter 是到下一題，最後一題才送出（注音選字的 Enter 不算）。
+  panel.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    var open = inputs.filter(function (input) { return !input.closest("[data-told]").hidden; });
+    var next = open[open.indexOf(event.target) + 1];
+    if (next) { event.preventDefault(); next.focus(); }
   });
   skip.addEventListener("click", function () {
-    Array.prototype.forEach.call(panel.querySelectorAll("input"), function (input) { input.value = ""; });
+    if (early() || !form.reportValidity()) return;
+    inputs.forEach(function (input) { input.value = ""; });
     form.querySelector('button[type="submit"]').click();
+  });
+  // 按上一頁回來：瀏覽器會填回舊的答案，要讓他看得到，不能藏著送出去。
+  window.addEventListener("pageshow", function () {
+    if (!inputs.some(function (input) { return input.value; })) return;
+    inputs.forEach(function (input) { input.closest("[data-told]").hidden = false; });
+    reveal();
   });
   if (!able) return;
   var seen = form.querySelector('input[name="seen"]');

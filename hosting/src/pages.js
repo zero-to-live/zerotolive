@@ -23,9 +23,9 @@ function allowScript(response) {
 export function createPage({ prompt = "", contact = "", address = "", hours = "", error = "", ai = false, backup = false, reselect = false, asked = false, answers = [] } = {}, status = 200) {
   // 腳本決定要不要問、問哪幾題（src/ask.js）。已經答過的，出錯退回來時照樣留著。
   const ask = `<fieldset class="ask" data-ask data-under="${ASK_UNDER}"${answers.some(Boolean) ? "" : " hidden"}>
-<legend>再回答一下，網站內容會更完整</legend>
+<legend>再多說一點，網站更完整<span class="muted small">（可不填）</span></legend>
 ${QUESTIONS.map(({ name, label, example, told }, index) => `<div data-told="${escape(told)}"${answers.some(Boolean) && !answers[index] ? " hidden" : ""}><label for="${name}">${label}</label>
-<input id="${name}" name="${name}" maxlength="${ASK_MAX}" value="${escape(answers[index] ?? "")}" placeholder="${example}"></div>`).join("\n")}
+<input id="${name}" name="${name}" maxlength="${ASK_MAX}" enterkeyhint="${index < QUESTIONS.length - 1 ? "next" : "go"}" value="${escape(answers[index] ?? "")}" placeholder="${example}"></div>`).join("\n")}
 </fieldset>`;
   const drop = (name, title, hint, { multiple = false } = {}) => `<div class="drop drop-${name}">
 <label for="${name}">${title}</label>

@@ -77,12 +77,12 @@ async function create(request, env) {
   }
   // 冒充機構、要訪客交密碼或身分證的網站不做。
   // 每一欄分開看，再接起來看一次（拆在兩欄寫的）。
-  if (abusive(prompt, ...answers, contact, address, hours, prompt + address + hours, prompt + hours, said + answers.join(""))) return again(ABUSE_MESSAGE, 422);
+  if (abusive(prompt, ...answers, contact, address, hours, prompt + address + hours, prompt + hours, said + answers.join(""), said + address + hours, said + hours)) return again(ABUSE_MESSAGE, 422);
   const { shots, error, status } = await readFiles(received);
   if (error) return again(`${error}網站還沒有做。`, status);
   if (ai) await readPictures(env, shots);
 
-  const { content, source, reason } = await generate(env, { ...filled, shots });
+  const { content, source, reason } = await generate(env, { ...filled, shots, named: Boolean(said) });
   if (reason === "risk") return again(ABUSE_MESSAGE, 422);
   if (!content) return again("這次沒有做成功，請換個說法再試一次。", 502);
   // 要公開的內容再看一次：AI 也可能寫出來。

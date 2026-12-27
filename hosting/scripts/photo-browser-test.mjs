@@ -205,7 +205,13 @@ await check("介紹太短：先問還沒說到的，照片留著，只問一次"
   assert.equal(await page.evaluate(() => document.activeElement.name), "ask-items");
   assert.equal(await page.locator('input[name="cover"]').evaluate((input) => input.files.length), 1);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-mobile.png` });
+  // 連按兩下的第二下不算；在答案裡按 Enter 是到下一題。
+  await page.click('form[data-create-form] button[type="submit"]');
+  await page.waitForTimeout(700);
+  assert.equal(page.url(), HOME);
   await page.fill("#ask-items", "手沖咖啡、司康");
+  await page.press("#ask-items", "Enter");
+  assert.equal(await page.evaluate(() => document.activeElement.name), "ask-story");
   await Promise.all([page.waitForURL(/\/done\//), page.click('form[data-create-form] button[type="submit"]')]);
   assert.equal(DB.raw.prepare("SELECT count(*) AS n FROM photos WHERE slug = ?").get(new URL(page.url()).pathname.split("/").pop()).n, 1);
   assert.deepEqual(problems, []);
@@ -219,6 +225,7 @@ await check("介紹太短：只問沒說到的；可以整個略過；寫得夠�
   assert.deepEqual(await page.locator(".ask input:visible").evaluateAll((list) => list.map((input) => input.name)), ["ask-story", "ask-how"]);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-desktop.png`, fullPage: true });
   await page.fill("#ask-story", "打到一半不想寫");
+  await page.waitForTimeout(700);
   await Promise.all([page.waitForURL(/\/done\//), page.click("[data-skip]")]);
   assert.ok(!DB.raw.prepare("SELECT content FROM site_versions WHERE slug = ?").get(new URL(page.url()).pathname.split("/").pop()).content.includes("打到一半"));
   for (const prompt of ["小巷咖啡，在台南巷子裡賣手沖咖啡和自己烤的司康、肉桂捲，也可以外帶。", "手工皂和蠟燭，可以預約"]) {
@@ -226,6 +233,18 @@ await check("介紹太短：只問沒說到的；可以整個略過；寫得夠�
     await page.fill("#prompt", prompt);
     await Promise.all([page.waitForURL(/\/done\//), page.click('form[data-create-form] button[type="submit"]')]);
   }
+  await context.close();
+});
+
+await check("按上一頁回來：舊的答案看得到，不會藏著送出去", async () => {
+  const { context, page } = await visit({ width: 390, height: 844, mobile: true });
+  await page.fill("#prompt", "小巷咖啡");
+  await page.click('form[data-create-form] button[type="submit"]');
+  await page.waitForTimeout(700);
+  await page.fill("#ask-items", "司康 80 元");
+  await Promise.all([page.waitForURL(/\/done\//), page.click('form[data-create-form] button[type="submit"]')]);
+  await page.goBack();
+  assert.equal(await page.locator("#ask-items").evaluate((input) => Boolean(input.value) && !input.checkVisibility()), false);
   await context.close();
 });
 

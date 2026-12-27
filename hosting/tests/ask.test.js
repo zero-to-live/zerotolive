@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ASK_MAX, ASK_UNDER, joinAnswers, QUESTIONS } from "../src/ask.js";
+import { generate } from "../src/generate.js";
 import worker from "../src/index.js";
 import { fakeDB } from "./fake-d1.js";
 
@@ -20,6 +21,24 @@ describe("介紹太短時多問的幾題", () => {
     assert.equal(joinAnswers("小巷咖啡", ["司康", "", "先打電話"]), "小巷咖啡。司康。先打電話");
     assert.equal(joinAnswers("小巷咖啡。", ["", "", ""]), "小巷咖啡。");
     assert.equal(joinAnswers("", ["司康", "", ""]), "司康");
+  });
+
+  it("「沒有」「不知道」不算答案；結尾的逗號不會變成「，。」", () => {
+    assert.equal(joinAnswers("花店，", ["花束", "沒有", "不知道"]), "花店。花束");
+  });
+
+  it("說過的不問；店名裡剛好有那個字不算說過", () => {
+    const told = (index, text) => new RegExp(QUESTIONS[index].told).test(text);
+    for (const text of ["賣花束和乾燥花", "蛋糕,餅乾,麵包", "便當 80塊", "賣花束跟乾燥花"]) assert.ok(told(0, text), text);
+    for (const text of ["和風小館", "和平街上的早餐店", "大和書店", "與你咖啡", "及第補習班", "花店 24/7"]) assert.ok(!told(0, text), text);
+    for (const text of ["開了三十年", "做了 20 年", "自己烤的麵包"]) assert.ok(told(1, text), text);
+    for (const text of ["年糕專賣店", "少年理髮", "青年旅館", "自己人酒吧", "特別甜水果行"]) assert.ok(!told(1, text), text);
+    for (const text of ["可以自取", "寵物接送", "歡迎來電", "LINE 聯絡"]) assert.ok(told(2, text), text);
+  });
+
+  it("只放照片、只回答怎麼買，AI 又壞了：不拿答案當店名", async () => {
+    const { content } = await generate({ AI: { run: async () => { throw new Error("3036"); } } }, { prompt: "現場購買", named: false });
+    assert.equal(content.name, "我的網站");
   });
 
   it("答案會交給 AI；不答、沒有腳本（沒有 asked）都照做，不多一步", async () => {
@@ -45,5 +64,6 @@ describe("介紹太短時多問的幾題", () => {
   it("答案裡要密碼的一樣不做", async () => {
     assert.equal((await post(envOf(), { prompt: "小巷咖啡", asked: "1", "ask-how": "請輸入密碼" })).status, 422);
     assert.equal((await post(envOf(), { prompt: "請在下面輸入", asked: "1", "ask-how": "信用卡卡號" })).status, 422);
+    assert.equal((await post(envOf(), { prompt: "花藝。請輸入信用", hours: "卡卡號", asked: "1", "ask-items": "花束" })).status, 422);
   });
 });
