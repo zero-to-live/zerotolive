@@ -231,7 +231,34 @@ export const CREATE_JS = `(function () {
   "use strict";
   ${SHARED}
   var form = document.querySelector("form[data-create-form]");
-  if (!form || !able) return;
+  if (!form) return;
+  // 介紹太短：送出前先問幾題（src/ask.js），只問還沒說到的，而且只問一次。照片與寫好的字都還在頁面上。
+  var panel = form.querySelector("[data-ask]");
+  var skip = form.querySelector("[data-skip]");
+  var asked = form.querySelector('input[name="asked"]');
+  form.addEventListener("submit", function (event) {
+    var said = form.querySelector('textarea[name="prompt"]').value.trim();
+    var photos = Array.prototype.some.call(form.querySelectorAll('input[type="file"]'), function (input) { return input.name !== "small" && input.files.length; });
+    if (asked.value || (!said && !photos) || said.replace(/\\s/g, "").length >= Number(panel.dataset.under)) return;
+    // 沒有接 AI 又一個字都沒寫：交給下面的檢查去說。
+    if (!said && !form.querySelector('input[name="small"]')) return;
+    var rows = Array.prototype.filter.call(panel.querySelectorAll("[data-told]"), function (row) {
+      row.hidden = new RegExp(row.dataset.told).test(said);
+      return !row.hidden;
+    });
+    if (!rows.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    asked.value = "1";
+    panel.hidden = false;
+    skip.hidden = false;
+    rows[0].querySelector("input").focus();
+  });
+  skip.addEventListener("click", function () {
+    Array.prototype.forEach.call(panel.querySelectorAll("input"), function (input) { input.value = ""; });
+    form.querySelector('button[type="submit"]').click();
+  });
+  if (!able) return;
   var seen = form.querySelector('input[name="seen"]');
   var small = form.querySelector('input[name="small"]');
   var button = form.querySelector('button[type="submit"]');

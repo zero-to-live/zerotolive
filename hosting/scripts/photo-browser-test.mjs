@@ -86,7 +86,7 @@ async function visit({ width, height, mobile = false, javaScriptEnabled = true }
   await page.goto(HOME);
   return { context, page, problems };
 }
-async function make(page, files, prompt = "小巷咖啡，在台南賣手沖咖啡") {
+async function make(page, files, prompt = "小巷咖啡，在台南巷子裡賣手沖咖啡和自己烤的司康、肉桂捲，也可以外帶。") {
   for (const [name, value] of Object.entries(files)) await page.setInputFiles(`input[name="${name}"]`, [value].flat().map(file));
   if (prompt !== null) await page.fill("#prompt", prompt);
   await Promise.all([page.waitForURL(/\/done\//), page.click('form[data-create-form] button[type="submit"]')]);
@@ -193,6 +193,39 @@ await check("手機：每一個要按的地方都夠大，沒有左右捲", asyn
   const small = await page.evaluate(() => [...document.querySelectorAll("input:not([type=hidden]),textarea,button,summary")].filter((element) => element.getClientRects().length && element.getBoundingClientRect().height < 43.5).map((element) => element.outerHTML.slice(0, 80)));
   assert.deepEqual(small, []);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await context.close();
+});
+
+await check("介紹太短：先問還沒說到的，照片留著，只問一次", async () => {
+  const { context, page, problems } = await visit({ width: 390, height: 844, mobile: true });
+  await page.setInputFiles('input[name="cover"]', file("two.jpg"));
+  await page.fill("#prompt", "小巷咖啡，在台南");
+  await page.click('form[data-create-form] button[type="submit"]');
+  assert.deepEqual(await page.locator(".ask input:visible").evaluateAll((list) => list.map((input) => input.name)), ["ask-items", "ask-story", "ask-how"]);
+  assert.equal(await page.evaluate(() => document.activeElement.name), "ask-items");
+  assert.equal(await page.locator('input[name="cover"]').evaluate((input) => input.files.length), 1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-mobile.png` });
+  await page.fill("#ask-items", "手沖咖啡、司康");
+  await Promise.all([page.waitForURL(/\/done\//), page.click('form[data-create-form] button[type="submit"]')]);
+  assert.equal(DB.raw.prepare("SELECT count(*) AS n FROM photos WHERE slug = ?").get(new URL(page.url()).pathname.split("/").pop()).n, 1);
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+await check("介紹太短：只問沒說到的；可以整個略過；寫得夠多或都說過了就不問", async () => {
+  const { context, page } = await visit({ width: 1280, height: 900 });
+  await page.fill("#prompt", "花店，賣花束和乾燥花");
+  await page.click('form[data-create-form] button[type="submit"]');
+  assert.deepEqual(await page.locator(".ask input:visible").evaluateAll((list) => list.map((input) => input.name)), ["ask-story", "ask-how"]);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-desktop.png`, fullPage: true });
+  await page.fill("#ask-story", "打到一半不想寫");
+  await Promise.all([page.waitForURL(/\/done\//), page.click("[data-skip]")]);
+  assert.ok(!DB.raw.prepare("SELECT content FROM site_versions WHERE slug = ?").get(new URL(page.url()).pathname.split("/").pop()).content.includes("打到一半"));
+  for (const prompt of ["小巷咖啡，在台南巷子裡賣手沖咖啡和自己烤的司康、肉桂捲，也可以外帶。", "手工皂和蠟燭，可以預約"]) {
+    await page.goto(HOME);
+    await page.fill("#prompt", prompt);
+    await Promise.all([page.waitForURL(/\/done\//), page.click('form[data-create-form] button[type="submit"]')]);
+  }
   await context.close();
 });
 

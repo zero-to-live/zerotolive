@@ -197,7 +197,8 @@ describe("說一兩句話就拿到網站", () => {
     assert.doesNotMatch(response.text, /<input[^>]*required/);
     // 聯絡方式、地址與時間收在一起，沒填的時候是收合的。
     assert.match(response.text, /<details>\n<summary>/);
-    assert.equal(count(response.text, "<input "), 7);
+    // 太短才問的三題與「問過了」的記號一開始就在頁面裡，但是藏著（tests/ask.test.js）。
+    assert.equal(count(response.text, "<input "), 11);
     // 照片三格在最前面，都不是必填；量到的顏色放在隱藏的欄位。沒有接 AI 時沒有給 AI 看的縮小版，也不提 AI。
     assert.deepEqual([...response.text.matchAll(/<input id="([a-z]+)" name="\1" type="file" accept="image\/jpeg,image\/png,image\/webp"( multiple)?/g)].map((match) => [match[1], Boolean(match[2])]), [["cover", false], ["more", true], ["logo", false]]);
     assert.ok(response.text.includes('<input type="hidden" name="seen" value="">'));

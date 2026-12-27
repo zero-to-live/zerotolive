@@ -1,5 +1,6 @@
 import { TEMPLATES } from "./content.js";
 import { when } from "./edit-pages.js";
+import { ASK_MAX, ASK_UNDER, QUESTIONS } from "./ask.js";
 import { escape, page } from "./html.js";
 import { CONTACT_MAX, EXTRA_MAX, GALLERY_MAX, MORE_MAX, PHOTO_MAX, PHOTOS_PER_SITE, PHOTOS_SITE_BYTES, PROMPT_MAX } from "./limits.js";
 import { photoSlots } from "./photos.js";
@@ -19,7 +20,13 @@ function allowScript(response) {
 // 首頁：放照片、寫一句話、按生成。沒有腳本也能用（照片原樣送出、不量顏色）；有腳本時 /_z/create.js 會先縮小、量好再送。
 // ai：有沒有接 AI（env.AI）。backup：有沒有設定 OpenAI 當備用（照片可能交給它，要說清楚）。有的話多一個隱藏的欄位放給 AI 看的縮小版，也可以不寫字；說明的字跟著真的會發生的事改。
 // reselect：剛剛送出的有照片，這次要重選（瀏覽器不讓網頁幫忙選檔案）。
-export function createPage({ prompt = "", contact = "", address = "", hours = "", error = "", ai = false, backup = false, reselect = false } = {}, status = 200) {
+export function createPage({ prompt = "", contact = "", address = "", hours = "", error = "", ai = false, backup = false, reselect = false, asked = false, answers = [] } = {}, status = 200) {
+  // 腳本決定要不要問、問哪幾題（src/ask.js）。已經答過的，出錯退回來時照樣留著。
+  const ask = `<fieldset class="ask" data-ask data-under="${ASK_UNDER}"${answers.some(Boolean) ? "" : " hidden"}>
+<legend>再回答一下，網站內容會更完整</legend>
+${QUESTIONS.map(({ name, label, example, told }, index) => `<div data-told="${escape(told)}"${answers.some(Boolean) && !answers[index] ? " hidden" : ""}><label for="${name}">${label}</label>
+<input id="${name}" name="${name}" maxlength="${ASK_MAX}" value="${escape(answers[index] ?? "")}" placeholder="${example}"></div>`).join("\n")}
+</fieldset>`;
   const drop = (name, title, hint, { multiple = false } = {}) => `<div class="drop drop-${name}">
 <label for="${name}">${title}</label>
 <p class="muted small hint" id="${name}-hint">${hint}</p>
@@ -60,7 +67,10 @@ ${drop("logo", "Logo", "一張。有的話，主色會用它的顏色。")}
 <label for="hours">營業／服務時間<span class="limit">最多 ${EXTRA_MAX} 個字</span></label>
 <input id="hours" name="hours" maxlength="${EXTRA_MAX}" value="${escape(hours)}" placeholder="例如：週二到週日 10:00–18:00">
 </details>
+<input type="hidden" name="asked" value="${asked ? "1" : ""}">
+${ask}
 <button type="submit">生成</button>
+<button type="button" class="skip" data-skip hidden>略過，直接生成</button>
 <p class="muted small center" data-status role="status"></p>
 </form>
 </main>`,
@@ -91,6 +101,11 @@ select:focus,input[type=file]:focus{outline:3px solid #a7f3d0;border-color:#0478
 .thumb canvas{display:block}
 .create .thumb button{position:absolute;top:-.375rem;right:-.375rem;width:2.75rem;height:2.75rem;min-height:0;margin:0;padding:0;border:0;background:none;color:#fff;font-size:1.125rem;line-height:1}
 .create .thumb button::before{content:"×";display:grid;place-items:center;width:1.75rem;height:1.75rem;margin:auto;border-radius:50%;background:#18181b;border:2px solid #fff}
+.ask{margin:2rem 0 0;padding:1.25rem;border:0;border-radius:1rem;background:#f0fdf9}
+.ask legend{float:left;width:100%;padding:0;margin-bottom:1rem;font-size:1.125rem;font-weight:700}
+.ask legend+div{clear:both}
+.ask[hidden],.ask [hidden],.skip[hidden]{display:none}
+.create .skip{margin-top:.5rem;color:#52525b;background:none;font-size:1rem;font-weight:400;min-height:2.75rem}
 .create button:disabled{opacity:.7;cursor:progress}
 .read dl{margin:.75rem 0 0;display:grid;gap:.625rem}
 .read dl div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.125rem .75rem;align-items:center}

@@ -1,4 +1,5 @@
 import { ABUSE_MESSAGE, abusive, abusiveIn } from "./abuse.js";
+import { ASK_MAX, joinAnswers, QUESTIONS } from "./ask.js";
 import { ADMIN_PATH, handleAdmin, hasAdmin, STYLE_ADMIN } from "./admin.js";
 import { CREATE_JS } from "./browser.js";
 import { readCreate, readShots as readFiles } from "./create.js";
@@ -51,18 +52,22 @@ async function create(request, env) {
       .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-  const prompt = line(data.get("prompt"));
+  const said = line(data.get("prompt"));
+  const answers = QUESTIONS.map(({ name }) => line(data.get(name)));
+  const prompt = joinAnswers(said, answers);
   const contact = line(data.get("contact"));
   const address = line(data.get("address"));
   const hours = line(data.get("hours"));
   const filled = { prompt, contact, address, hours };
+  const typed = { ...filled, prompt: said, answers, asked: data.get("asked") === "1" };
   const photos = files.logo.length + files.cover.length + files.more.length;
   // 出錯時把字留在表單裡。照片留不住（瀏覽器不讓我們幫忙選檔案），所以要明講得重選。
-  const again = (error, status) => pages.createPage({ ...filled, ai, backup, error, reselect: photos > 0 }, status);
+  const again = (error, status) => pages.createPage({ ...typed, ai, backup, error, reselect: photos > 0 }, status);
   // 先檢查字再看照片：字不對就不用處理照片。有接 AI 又有照片時，可以一個字都不寫。
   if (!prompt && !(ai && photos)) return again("請先寫一兩句話，告訴我們你要做什麼網站。", 400);
   for (const [value, max, label] of [
-    [prompt, PROMPT_MAX, "介紹"],
+    [said, PROMPT_MAX, "介紹"],
+    ...answers.map((answer, index) => [answer, ASK_MAX, `「${QUESTIONS[index].label}」`]),
     [contact, CONTACT_MAX, "聯絡方式"],
     [address, EXTRA_MAX, "地址或地區"],
     [hours, EXTRA_MAX, "營業／服務時間"],
@@ -72,7 +77,7 @@ async function create(request, env) {
   }
   // 冒充機構、要訪客交密碼或身分證的網站不做。
   // 每一欄分開看，再接起來看一次（拆在兩欄寫的）。
-  if (abusive(prompt, contact, address, hours, prompt + address + hours, prompt + hours)) return again(ABUSE_MESSAGE, 422);
+  if (abusive(prompt, ...answers, contact, address, hours, prompt + address + hours, prompt + hours, said + answers.join(""))) return again(ABUSE_MESSAGE, 422);
   const { shots, error, status } = await readFiles(received);
   if (error) return again(`${error}網站還沒有做。`, status);
   if (ai) await readPictures(env, shots);
